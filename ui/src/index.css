@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+@theme {
+  --font-sans: "Rubik Variable", "Segoe UI", system-ui, sans-serif;
+}
+
 :root {
   color-scheme: dark;
   --c-pink: #ff6188;
@@ -12,8 +16,9 @@ html, body, #root { margin: 0; height: 100%; }
 body {
   background: #000;
   color: #fdf9f3;
-  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-weight: 500;
+  font-family: "Rubik Variable", "Segoe UI", system-ui, sans-serif;
+  font-weight: 400;
+  -webkit-font-smoothing: antialiased;
 }
 
 :focus-visible {

@@ -95,6 +95,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmd, int show) {
         webview_set_size(g_w, 800, 560, WEBVIEW_HINT_MIN);
         icon = LoadIconW(hInst, MAKEINTRESOURCEW(1));
         if (hw && icon) { SendMessageW(hw, WM_SETICON, ICON_BIG, (LPARAM)icon); SendMessageW(hw, WM_SETICON, ICON_SMALL, (LPARAM)icon); }
+        chrome_install(hw);
         if (nfiles > 0) ipc_received_paths("cli", files, nfiles, 1);
         watch_restart(&st);
         wv2_navigate(g_w);

@@ -58,12 +58,15 @@ typedef struct {
     yyjson_doc *edoc;
     char **paths; size_t npaths; int recursive;
     char *source, *drop_id;
+    int pick_folder;              /* deferred pickers: 1 = folder dialog */
+    int pick_output;              /* deferred pickers: 1 = output.pickFolder */
+    char *pick_filter, *pick_initial;
 } async_t;
 static void async_free(async_t *a) {
     size_t i;
     free(a->id); yyjson_doc_free(a->doc); yyjson_doc_free(a->edoc);
     for (i = 0; i < a->npaths; i++) free(a->paths[i]);
-    free(a->paths); free(a->source); free(a->drop_id);
+    free(a->paths); free(a->source); free(a->drop_id); free(a->pick_filter); free(a->pick_initial);
     free(a);
 }
 
@@ -327,6 +330,27 @@ static void cmd_open(const char *id, const char *path) {
     reply_empty(id);
 }
 
+/* ------------------------------------------------------------- pickers */
+/* Modal dialogs are opened from a webview_dispatch callback instead of inside the bound
+ * callback: the bound callback runs inside WebView2's WebMessageReceived handler, and a
+ * nested modal loop there can stall the WebView. The dialog still runs on the UI thread. */
+static void pick_on_ui(webview_t w, void *arg) {
+    async_t *a = (async_t *)arg; char **paths = NULL; size_t n = 0;
+    HWND owner = (HWND)webview_get_window(w);
+    if (a->pick_output) {
+        yyjson_mut_doc *d = yyjson_mut_doc_new(NULL); yyjson_mut_val *o = yyjson_mut_obj(d);
+        picker_open(owner, 1, "all", a->pick_initial, L"Selecionar pasta de saída", &paths, &n);
+        if (n > 0) yyjson_mut_obj_add_strcpy(d, o, "path", paths[0]); else yyjson_mut_obj_add_null(d, o, "path");
+        picker_free(paths, n);
+        reply_doc(a->id, 0, d, o);
+        async_free(a);
+        return;
+    }
+    picker_open(owner, a->pick_folder, a->pick_filter, NULL, a->pick_folder ? L"Selecionar pasta" : L"Selecionar arquivos", &paths, &n);
+    a->paths = paths; a->npaths = n;
+    run_async(a, cmd_pick_expand);
+}
+
 /* ---------------------------------------------------------------- dispatch */
 void ipc_on_call(const char *id, const char *req, void *arg) {
     yyjson_doc *doc; yyjson_val *root, *cmdv, *payload; const char *cmd; cv_error e; async_t *a; (void)arg;
@@ -357,20 +381,27 @@ void ipc_on_call(const char *id, const char *req, void *arg) {
     else if (!strcmp(cmd, "files.inspect")) run_async(a, cmd_inspect);
     else if (!strcmp(cmd, "files.pick")) {
         yyjson_val *m = yyjson_obj_get(a->payload, "mode"), *f = yyjson_obj_get(a->payload, "filter"), *rv = yyjson_obj_get(a->payload, "recursive");
-        const char *ms = m ? yyjson_get_str(m) : NULL, *fs = f ? yyjson_get_str(f) : "all"; char **paths = NULL; size_t n = 0; int folder, rec = 1;
+        const char *ms = m ? yyjson_get_str(m) : NULL, *fs = f ? yyjson_get_str(f) : "all"; int folder, rec = 1;
         if (!ms || (strcmp(ms, "files") && strcmp(ms, "folder"))) { bad_field(&e, "mode", "mode must be files or folder"); reply_err(id, &e); ASYNC_DONE(); return; }
         if (!fs || (strcmp(fs, "all") && strcmp(fs, "images") && strcmp(fs, "documents") && strcmp(fs, "data") && strcmp(fs, "text"))) { bad_field(&e, "filter", "invalid filter"); reply_err(id, &e); ASYNC_DONE(); return; }
         if (rv) { if (!yyjson_is_bool(rv)) { bad_field(&e, "recursive", "must be a boolean"); reply_err(id, &e); ASYNC_DONE(); return; } rec = yyjson_get_bool(rv); }
         folder = !strcmp(ms, "folder");
-        picker_open(webview_get_window(g_w), folder, fs, NULL, folder ? L"Selecionar pasta" : L"Selecionar arquivos", &paths, &n);
-        a->paths = paths; a->npaths = n; a->recursive = rec;
-        run_async(a, cmd_pick_expand);
+        a->pick_folder = folder; a->pick_filter = _strdup(fs); a->recursive = rec;
+        webview_dispatch(g_w, pick_on_ui, a);
     } else if (!strcmp(cmd, "output.pickFolder")) {
-        yyjson_val *ini = yyjson_obj_get(a->payload, "initial"); char **paths = NULL; size_t n = 0; yyjson_mut_doc *d = yyjson_mut_doc_new(NULL); yyjson_mut_val *o = yyjson_mut_obj(d);
-        picker_open(webview_get_window(g_w), 1, "all", ini && yyjson_is_str(ini) ? yyjson_get_str(ini) : NULL, L"Selecionar pasta de saída", &paths, &n);
-        if (n > 0) yyjson_mut_obj_add_strcpy(d, o, "path", paths[0]); else yyjson_mut_obj_add_null(d, o, "path");
-        picker_free(paths, n);
-        reply_doc(id, 0, d, o);
+        yyjson_val *ini = yyjson_obj_get(a->payload, "initial");
+        a->pick_output = 1;
+        if (ini && yyjson_is_str(ini) && *yyjson_get_str(ini)) a->pick_initial = _strdup(yyjson_get_str(ini));
+        webview_dispatch(g_w, pick_on_ui, a);
+    } else if (!strcmp(cmd, "window.control")) {
+        yyjson_val *ac = yyjson_obj_get(a->payload, "action");
+        const char *as = ac ? yyjson_get_str(ac) : NULL;
+        if (!as || chrome_control(as) != 0) { bad_field(&e, "action", "action must be state, minimize, toggleMaximize or close"); reply_err(id, &e); }
+        else {
+            yyjson_mut_doc *d = yyjson_mut_doc_new(NULL); yyjson_mut_val *o = yyjson_mut_obj(d);
+            yyjson_mut_obj_add_bool(d, o, "maximized", chrome_is_maximized() != 0);
+            reply_doc(id, 0, d, o);
+        }
         ASYNC_DONE();
     } else if (!strcmp(cmd, "convert.start")) run_async(a, cmd_convert_start);
     else if (!strcmp(cmd, "convert.cancel")) {

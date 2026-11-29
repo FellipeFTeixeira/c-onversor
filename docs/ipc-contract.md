@@ -23,7 +23,7 @@ Rules:
 - Any command may resolve asynchronously (native may call `webview_return` from a worker thread;
   webview 0.12 `webview_return` is thread-safe because it dispatches internally).
 - The bound callback must never block the UI thread for more than ~50 ms, **except**
-  `files.pick` / `output.pickFolder` (modal dialogs run on the UI thread, which is fine; the folder expansion after the dialog runs on a worker).
+  `files.pick` / `output.pickFolder` (modal dialogs run on the UI thread from a `webview_dispatch` callback, not inside the bound callback itself, so no nested modal loop runs inside WebView2's message handler; the folder expansion after the dialog runs on a worker).
 - Max request size accepted: 8 MiB. Max `paths`/`jobs` per call: 10 000.
 
 ## 2. Lifecycle
@@ -54,6 +54,7 @@ Rules:
 | `shell.reveal` | `SHOpenFolderAndSelectItems` for an existing path (file or folder); any existing path is allowed (not limited to outputs). Missing path ⇒ `not_found`. |
 | `shell.open` | `ShellExecuteW(open)` — **only** for paths produced as job outputs in this process; otherwise `access_denied`. |
 | `watch.status` | Live status of each rule in settings. |
+| `window.control` | `{action}`: `state` (query only), `minimize`, `toggleMaximize`, `close`; resolves `{maximized}`. Unknown action ⇒ `invalid_request` (`details.field = "action"`). The main window has no native caption: the UI draws the title bar, marks it with CSS `app-region: drag` (WebView2 non-client region support: drag, double-click maximize, system menu) and uses this command for its buttons. Native emits `window.changed {maximized}` when the state changes. |
 
 ## 4. Format matrix (native is authoritative via `FileInfo.targets`)
 

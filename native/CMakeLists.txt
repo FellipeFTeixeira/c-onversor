@@ -52,10 +52,10 @@ target_link_libraries(c-onversor-cli PRIVATE conversor_engine)
 target_link_options(c-onversor-cli PRIVATE /MANIFEST:NO)
 
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/src/app/wv2_host.c)
-add_executable(c-onversor WIN32 src/app/main.c src/app/wv2_host.c src/app/pickers.c src/app/single_instance.c
+add_executable(c-onversor WIN32 src/app/main.c src/app/wv2_host.c src/app/pickers.c src/app/single_instance.c src/app/window_chrome.c
   ${APP_COMMON} ${APP_RES})
 target_include_directories(c-onversor PRIVATE src/app ${microsoft_web_webview2_SOURCE_DIR}/build/native/include)
-target_link_libraries(c-onversor PRIVATE conversor_engine webview::core_static comctl32 version)
+target_link_libraries(c-onversor PRIVATE conversor_engine webview::core_static comctl32 version dwmapi)
 target_link_options(c-onversor PRIVATE /SUBSYSTEM:WINDOWS /MANIFEST:NO)
 
 endif()

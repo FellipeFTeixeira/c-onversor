@@ -110,4 +110,11 @@ void wv2_navigate(webview_t w);
 void wv2_bring_to_front(webview_t w);
 int wv2_ui_found(void);
 
+/* -------------------------------------------------------- window_chrome.c */
+/* Removes the native caption (the UI draws its own title bar). Call once, on the UI thread. */
+void chrome_install(HWND hw);
+int chrome_is_maximized(void);
+/* action: "state" (query only) | "minimize" | "toggleMaximize" | "close". Returns 0, or -1 for an unknown action. */
+int chrome_control(const char *action);
+
 #endif

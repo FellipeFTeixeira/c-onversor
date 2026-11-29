@@ -272,6 +272,9 @@ export interface Commands {
   "shell.open": [{ path: WinPath }, Record<string, never>]; // only outputs produced in this session
 
   "watch.status": [Record<string, never>, { rules: WatchRuleStatus[] }];
+
+  /** Frameless window controls for the UI title bar ("state" only queries). */
+  "window.control": [{ action: "state" | "minimize" | "toggleMaximize" | "close" }, { maximized: boolean }];
 }
 
 export type CommandName = keyof Commands;
@@ -309,6 +312,7 @@ export interface Events {
     error?: IpcError;
   };
   "settings.changed": Settings;  // only when native changes settings itself (e.g. context menu state repaired)
+  "window.changed": { maximized: boolean };  // main window maximized/restored
 }
 
 export type EventName = keyof Events;

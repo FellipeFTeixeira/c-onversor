@@ -421,6 +421,8 @@ export function createMock(opts: MockOptions = {}) {
       case "shell.open":
         if (!outputs.has(p.path)) throw err("access_denied", "only outputs produced in this session can be opened", { path: p.path });
         return {};
+      case "window.control":
+        return { maximized: false };
       case "watch.status":
         syncWatchers();
         return { rules: [...ruleStatus.values()].map((s) => ({ ...s })) };

@@ -237,6 +237,9 @@ int wv2_setup(webview_t w, const wv2_config *cfg) {
         ICoreWebView2Settings_put_IsZoomControlEnabled(st, debug ? TRUE : FALSE);
         x = NULL;
         if (SUCCEEDED(ICoreWebView2Settings_QueryInterface(st, &IID_ICoreWebView2Settings8, &x)) && x) { ICoreWebView2Settings8_put_IsReputationCheckingRequired((ICoreWebView2Settings8 *)x, FALSE); ICoreWebView2Settings8_Release((ICoreWebView2Settings8 *)x); }
+        x = NULL;
+        /* Frameless window: the UI title bar uses CSS `app-region: drag` (drag, double-click maximize, system menu). */
+        if (SUCCEEDED(ICoreWebView2Settings_QueryInterface(st, &IID_ICoreWebView2Settings9, &x)) && x) { ICoreWebView2Settings9_put_IsNonClientRegionSupportEnabled((ICoreWebView2Settings9 *)x, TRUE); ICoreWebView2Settings9_Release((ICoreWebView2Settings9 *)x); }
         ICoreWebView2Settings_Release(st);
     }
     ICoreWebView2_add_NavigationStarting(wv, (ICoreWebView2NavigationStartingEventHandler *)&h_nav, &tok);

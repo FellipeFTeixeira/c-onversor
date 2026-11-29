@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } f
 import HalftoneFlow from "@/components/ui/halftone-flow";
 import ASCIIText from "@/components/ui/ASCIIText";
 import { DropOverlay, FatalScreen, Toasts } from "@/components/Overlays";
+import { TitleBar } from "@/components/TitleBar";
 import { AppProvider, useApp } from "@/state/AppProvider";
 import { animationEnabled, useDocumentHidden, useReducedMotion } from "@/state/ui";
 import Converter from "@/screens/Converter";
@@ -61,6 +62,7 @@ function Shell() {
       <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0" style={SCRIM_STYLE} />
 
       <div className="relative flex h-full flex-col">
+        {info.native && <TitleBar />}
         <header className="relative h-[104px] shrink-0">
           <div className="absolute inset-0" style={{ filter: "drop-shadow(0 0 6px rgba(0,0,0,0.9))" }}>
             <ASCIIText

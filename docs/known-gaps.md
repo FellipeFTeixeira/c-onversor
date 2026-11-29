@@ -20,6 +20,11 @@ frame only for animated/multi-page images, no AVIF/HEIC encoding) are listed in 
 - Shutdown: a worker thread that has just passed the `events_shutdown()` check can still call `webview_dispatch` after the message loop has ended. The window is tiny, the join budgets bound it and the thread data is leaked rather than freed.
 - HEIC/AVIF decoding is advertised when the Windows codec is present, but it has not been tested with a real sample.
 
+## Window chrome
+
+- The main window has no native caption (custom title bar in the UI). It can be resized from the left, right and bottom edges and the bottom corners, but not from the top edge: the WebView2 child window covers that strip.
+- The maximize button does not show the Windows 11 snap-layouts flyout on hover (that needs `HTMAXBUTTON` hit-testing, which WebView2 non-client regions do not provide). Win+arrows and dragging to screen edges still snap.
+
 ## UI (`ui/`)
 
 - The mock IPC chunk is shipped in `dist/` (it is loaded only with `?mock=1` outside the host, never inside it).
@@ -31,6 +36,6 @@ frame only for animated/multi-page images, no AVIF/HEIC encoding) are listed in 
 ## Not yet tested end to end
 
 - A real Explorer drag and drop into the WebView2 window, including folder drops. The native handler was verified with real `File` objects posted through `postMessageWithAdditionalObjects`.
-- The `IFileOpenDialog` pickers ("Adicionar arquivos" / "Adicionar pasta" / output folder).
+- The "Adicionar arquivos" / "Adicionar pasta" pickers clicked from the UI. The output-folder picker was opened through IPC in the packaged exe (dialog shown, cancel returns `{path:null}`); both pickers now open from a `webview_dispatch` callback.
 - EXIF orientation and GPS stripping with a real phone photo (verified with a synthetic JPEG: orientation 6 plus a GPS IFD).
 - 1000+ rows inside the native host (verified in the browser mock with 1500 rows).

@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from 'react';
 
 const CHARSET = ' .\'`^",:;Il!i~+_-?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$';
-const FONT = "'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+const FONT = "'Rubik Variable', 'Segoe UI', system-ui, sans-serif";
+// Glyph cells need a monospace face; Consolas ships with Windows, so no extra font is bundled.
+const GLYPH_FONT = "Consolas, ui-monospace, monospace";
 const GLYPH_WIDTH = 40;
 const GLYPH_HEIGHT = 64;
 const TEXT_PX = 256;
@@ -181,7 +183,7 @@ const drawGlyphs = (charset, fontFamily) => {
   if (!ctx) return null;
   canvas.width = charset.length * GLYPH_WIDTH;
   canvas.height = GLYPH_HEIGHT;
-  ctx.font = `500 ${GLYPH_HEIGHT * 0.74}px ${fontFamily}`;
+  ctx.font = `500 ${GLYPH_HEIGHT * 0.74}px ${GLYPH_FONT}`;
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -548,7 +550,7 @@ export default function ASCIIText({
     if (fonts?.load) {
       Promise.all([
         fonts.load(`${fontWeight} ${TEXT_PX}px ${fontFamily}`, text || 'A'),
-        fonts.load(`500 ${GLYPH_HEIGHT}px ${fontFamily}`, glyphs)
+        fonts.load(`500 ${GLYPH_HEIGHT}px ${GLYPH_FONT}`, glyphs)
       ])
         .catch(() => null)
         .then(run);

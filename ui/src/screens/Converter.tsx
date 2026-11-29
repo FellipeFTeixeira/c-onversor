@@ -47,13 +47,22 @@ export default function Converter() {
   }, [toast]);
 
   const output = settings?.output;
+  // Opens the native folder dialog. Choosing a folder switches the output to "folder" mode;
+  // cancelling keeps the previous mode (so "Em outra pasta" never sticks without a folder).
   const pickOutput = async () => {
     try {
       const r = await invoke("output.pickFolder", { initial: output?.folder ?? null });
-      if (r.path) await updateSettings((s) => { s.output = { ...s.output, mode: "folder", folder: r.path }; });
+      if (r.path) {
+        const folder = r.path;
+        await updateSettings((s) => { s.output = { ...s.output, mode: "folder", folder }; });
+      }
     } catch (e) {
       toast("error", errorText(toIpcError(e)));
     }
+  };
+  const onOutputMode = (mode: "same_folder" | "folder") => {
+    if (mode === "folder") void pickOutput();
+    else void updateSettings((s) => { s.output = { ...s.output, mode }; });
   };
 
   return (
@@ -119,7 +128,7 @@ export default function Converter() {
             <Field label="Salvar em">
               {(id) => (
                 <Select id={id} value={output.mode}
-                  onChange={(e) => void updateSettings((s) => { s.output = { ...s.output, mode: e.target.value as "same_folder" | "folder" }; })}>
+                  onChange={(e) => onOutputMode(e.target.value as "same_folder" | "folder")}>
                   <option value="same_folder">Na mesma pasta do original</option>
                   <option value="folder">Em outra pasta</option>
                 </Select>

@@ -1,5 +1,6 @@
 import type { ConvertOptions, ImageOptions, PdfOptions, DataOptions, TextOptions, TextEncoding } from "@/ipc/contract";
 import { Check, Field, NumberInput, Select } from "./form";
+import { ColorField } from "./ColorField";
 
 export type Section = keyof ConvertOptions;
 
@@ -33,11 +34,10 @@ function ImageSection({ v, set }: { v: ImageOptions; set: (v: ImageOptions) => v
         <Check checked={v.stripMetadata ?? true} onChange={(x) => set({ ...v, stripMetadata: x })}
           label="Remover metadados (EXIF/GPS)" />
       </div>
-      <Field label="Cor de fundo (transparência em JPG/BMP/PDF)">
+      <Field label="Cor de fundo" hint="Preenche as áreas transparentes ao salvar em JPG, BMP ou PDF.">
         {(id) => (
-          <input id={id} type="color" value={v.background ?? "#ffffff"}
-            onChange={(e) => set({ ...v, background: e.target.value })}
-            className="h-9 w-20 cursor-pointer rounded-md border border-white/20 bg-black/60 p-1" />
+          <ColorField id={id} label="Cor de fundo" value={v.background ?? "#ffffff"}
+            onChange={(hex) => set({ ...v, background: hex })} />
         )}
       </Field>
       <Field label="Redimensionar">
