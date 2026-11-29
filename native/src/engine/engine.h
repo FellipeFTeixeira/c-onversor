@@ -9,7 +9,7 @@
 #include "yyjson.h"
 #include "cv_limits.h"
 
-#define CV_APP_VERSION "0.1.0"
+#define CV_APP_VERSION "0.1.1"
 
 /* ------------------------------------------------------------------ errors */
 typedef enum {

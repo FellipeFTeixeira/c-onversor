@@ -78,7 +78,11 @@ export default function SettingsScreen() {
         <Field label="Conversões simultâneas" hint="De 1 a 4. Documentos do LibreOffice sempre são convertidos um por vez.">
           {(id) => (
             <Select id={id} className="w-28" value={settings.maxParallelJobs}
-              onChange={(e) => void updateSettings((s) => { s.maxParallelJobs = Number(e.target.value); })}>
+              onChange={(e) => {
+                // Read the value now: the mutator runs later, after React has reset the controlled select.
+                const n = Number(e.target.value);
+                void updateSettings((s) => { s.maxParallelJobs = n; });
+              }}>
               {[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}
             </Select>
           )}

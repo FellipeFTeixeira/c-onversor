@@ -313,6 +313,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [toast]);
 
   const saveChain = useRef<Promise<unknown>>(Promise.resolve());
+  // `mutate` runs asynchronously (saves are serialised), so callers must capture event values
+  // (e.g. `e.target.value`) before calling, never read them inside `mutate`.
   const updateSettings = useCallback((mutate: (s: Settings) => void): Promise<Settings | null> => {
     const run = async (): Promise<Settings | null> => {
       const cur = settingsRef.current;

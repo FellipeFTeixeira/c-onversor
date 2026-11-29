@@ -145,7 +145,11 @@ export default function Converter() {
             <Field label="Se o arquivo já existir">
               {(id) => (
                 <Select id={id} value={output.conflict}
-                  onChange={(e) => void updateSettings((s) => { s.output = { ...s.output, conflict: e.target.value as typeof s.output.conflict }; })}>
+                  onChange={(e) => {
+                    // Read the value now: the mutator runs later, after React has reset the controlled select.
+                    const conflict = e.target.value as typeof output.conflict;
+                    void updateSettings((s) => { s.output = { ...s.output, conflict }; });
+                  }}>
                   {(Object.keys(CONFLICT_LABELS) as (keyof typeof CONFLICT_LABELS)[]).map((k) => <option key={k} value={k}>{CONFLICT_LABELS[k]}</option>)}
                 </Select>
               )}
