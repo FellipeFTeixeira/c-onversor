@@ -1,0 +1,5 @@
+nome,cidade,valor,ativo,cep,obs
+João,"São Paulo, SP",1234.5,true,01310-100,"linha 1
+linha 2"
+Maria,Porto Alegre,-7,false,007,"aspas ""duplas"""
+Zé,,0,,,

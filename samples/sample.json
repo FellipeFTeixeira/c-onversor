@@ -1,0 +1,4 @@
+[
+  {"nome": "João", "idade": 31, "tags": ["a", "b"], "ativo": true, "nota": null},
+  {"nome": "Ana", "idade": 27.5, "endereco": {"cidade": "Recife"}, "ativo": false}
+]

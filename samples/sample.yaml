@@ -1,0 +1,14 @@
+app: C-onversor
+versao: "1.0"
+ativo: yes
+porta: 8080
+vazio: ~
+lista:
+  - um
+  - 2
+  - 3.5
+base: &b
+  cor: azul
+derivado:
+  <<: *b
+  nome: "Ação"

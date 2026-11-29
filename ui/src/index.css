@@ -1,0 +1,42 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --c-pink: #ff6188;
+  --c-orange: #fc9867;
+  --c-yellow: #ffd866;
+}
+
+html, body, #root { margin: 0; height: 100%; }
+
+body {
+  background: #000;
+  color: #fdf9f3;
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 500;
+}
+
+:focus-visible {
+  outline: 2px solid var(--c-yellow);
+  outline-offset: 2px;
+}
+
+@layer base {
+  select, input, button, textarea { font: inherit; }
+  select option { background: #111; color: #fdf9f3; }
+}
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.2); border-radius: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+@keyframes indeterminate {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(350%); }
+}
+.indeterminate-bar { animation: indeterminate 1.4s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .indeterminate-bar { animation: none; transform: translateX(100%); }
+  * { scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
+}

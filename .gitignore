@@ -1,0 +1,21 @@
+# generated
+/native/build/
+/build/
+/dist/
+/ui/dist/
+node_modules/
+.vite/
+*.c-onv.tmp
+*.tsbuildinfo
+.build.lock
+# local tooling / editor
+/tools/
+.vs/
+.vscode/
+*.user
+# never commit secrets or local agent settings
+.env
+.env.*
+.claude/settings.local.json
+# local agent-team handoff (contains machine-specific paths)
+docs/handoff.md

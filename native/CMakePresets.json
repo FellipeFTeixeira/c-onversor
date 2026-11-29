@@ -1,0 +1,20 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "release",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_TOOLCHAIN_FILE": "C:/vcpkg/scripts/buildsystems/vcpkg.cmake",
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static-rel",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/triplets",
+        "VCPKG_INSTALL_OPTIONS": "--clean-after-build",
+        "WEBVIEW_MSWEBVIEW2_VERSION": "1.0.4370.26"
+      }
+    }
+  ],
+  "buildPresets": [ { "name": "release", "configurePreset": "release" } ],
+  "testPresets": [ { "name": "release", "configurePreset": "release", "output": {"outputOnFailure": true} } ]
+}
