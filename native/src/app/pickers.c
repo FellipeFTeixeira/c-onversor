@@ -10,27 +10,28 @@ void picker_free(char **paths, size_t n) {
     free(paths);
 }
 
-int picker_open(HWND owner, int folder, const char *filter, const char *initial, const wchar_t *title, char ***out, size_t *n) {
+int picker_open(HWND owner, int folder, int multiple, const char *filter, const char *initial, const wchar_t *title, char ***out, size_t *n) {
     IFileOpenDialog *dlg = NULL; HRESULT hr; DWORD opts = 0; int rc = 0;
     static const COMDLG_FILTERSPEC specs[] = {
         {L"Imagens", L"*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tif;*.tiff;*.ico;*.heic;*.heif;*.avif"},
         {L"Documentos", L"*.docx;*.pptx;*.odt;*.ods;*.odp;*.doc;*.xls;*.ppt;*.rtf;*.xlsx"},
         {L"Dados", L"*.csv;*.tsv;*.json;*.yaml;*.yml;*.xlsx"},
         {L"Texto", L"*.txt;*.md;*.log;*.ini;*.xml;*.html;*.htm;*.srt"},
+        {L"Documentos PDF", L"*.pdf"},
         {L"Todos os arquivos", L"*.*"}};
     *out = NULL; *n = 0;
     hr = CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog, (void **)&dlg);
     if (FAILED(hr)) return 0;
     IFileOpenDialog_GetOptions(dlg, &opts);
     if (folder) opts |= FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM;
-    else opts |= FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST;
+    else opts |= (multiple ? FOS_ALLOWMULTISELECT : 0) | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST;
     IFileOpenDialog_SetOptions(dlg, opts);
     IFileOpenDialog_SetTitle(dlg, title);
     if (!folder) {
-        UINT idx = 5; /* "Todos os arquivos" is index 5 (1-based) */
+        UINT idx = 6; /* "Todos os arquivos" is index 6 (1-based) */
         if (filter && !strcmp(filter, "images")) idx = 1; else if (filter && !strcmp(filter, "documents")) idx = 2;
-        else if (filter && !strcmp(filter, "data")) idx = 3; else if (filter && !strcmp(filter, "text")) idx = 4;
-        IFileOpenDialog_SetFileTypes(dlg, 5, specs);
+        else if (filter && !strcmp(filter, "data")) idx = 3; else if (filter && !strcmp(filter, "text")) idx = 4; else if (filter && !strcmp(filter, "pdf")) idx = 5;
+        IFileOpenDialog_SetFileTypes(dlg, 6, specs);
         IFileOpenDialog_SetFileTypeIndex(dlg, idx);
     }
     if (initial && *initial) {

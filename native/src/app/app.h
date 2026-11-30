@@ -57,6 +57,9 @@ void jobs_shutdown(void);
 /* `watch_rule_id` may be NULL. Fills batch_id and job_ids (each at least 16 chars). */
 void jobs_submit(const job_request *reqs, int n, const cv_outspec *out, const char *lo_path, const char *watch_rule_id,
                  char *batch_id, char (*job_ids)[16]);
+struct cv_pdf_op;
+/* pdf.run: single-job batch, takes ownership of `op`. batch_id / job_id need at least 16 chars. */
+void jobs_submit_pdf(struct cv_pdf_op *op, const cv_outspec *out, char *batch_id, char *job_id);
 int jobs_cancel(const char *batch_id, const char *job_id);
 yyjson_mut_val *jobs_active_json(yyjson_mut_doc *d);
 void jobs_set_parallel(int n);
@@ -69,8 +72,8 @@ void ipc_early_init(void);                    /* call before the single-instance
 void ipc_init(webview_t w, int dev_mode);
 void ipc_on_call(const char *id, const char *req, void *arg);
 /* files received from the command line, a second instance or a drop */
-void ipc_files_received(const char *source, const char *drop_id, cv_inspect_result *r, const cv_error *err);
-void ipc_received_paths(const char *source, char **paths, size_t n, int recursive);   /* async expansion */
+void ipc_files_received(const char *source, const char *drop_id, int pdf_only, cv_inspect_result *r, const cv_error *err);
+void ipc_received_paths(const char *source, char **paths, size_t n, int recursive, int pdf_only);   /* async expansion */
 void ipc_shutdown(void);
 
 /* ---------------------------------------------------------- shell_menu.c */
@@ -84,8 +87,8 @@ void watch_job_final(const char *rule_id, int ok, const char *input, const char 
 yyjson_mut_val *watch_status_json(yyjson_mut_doc *d);
 
 /* ------------------------------------------------------------ pickers.c */
-/* mode: 0 files, 1 folder. filter: "all"|"images"|"documents"|"data"|"text". Returns UTF-8 path array (malloc). */
-int picker_open(HWND owner, int folder, const char *filter, const char *initial, const wchar_t *title, char ***paths, size_t *n);
+/* mode: 0 files, 1 folder. filter: "all"|"images"|"documents"|"data"|"text"|"pdf"; multiple: files mode only. Returns UTF-8 path array (malloc). */
+int picker_open(HWND owner, int folder, int multiple, const char *filter, const char *initial, const wchar_t *title, char ***paths, size_t *n);
 void picker_free(char **paths, size_t n);
 
 /* -------------------------------------------------------- single_instance.c */
@@ -99,7 +102,7 @@ typedef struct {
     int debug;
     const char *dev_url;          /* UTF-8 or NULL */
     const char *ui_dir;           /* UTF-8 override or NULL */
-    void (*on_drop)(char **paths, size_t n, const char *drop_id, int recursive);
+    void (*on_drop)(char **paths, size_t n, const char *drop_id, int recursive, int pdf_only);
 } wv2_config;
 /* Prepares environment variables; call before webview_create. */
 void wv2_prepare_env(int debug);
@@ -109,6 +112,9 @@ int wv2_setup(webview_t w, const wv2_config *cfg);
 void wv2_navigate(webview_t w);
 void wv2_bring_to_front(webview_t w);
 int wv2_ui_found(void);
+
+/* winrt_bridge.cpp: cv_winrt_shutdown + fflush + TerminateProcess (no DLL detach; a GPU driver faults during it). */
+void cv_winrt_exit_process(int code);
 
 /* -------------------------------------------------------- window_chrome.c */
 /* Removes the native caption (the UI draws its own title bar). Call once, on the UI thread. */

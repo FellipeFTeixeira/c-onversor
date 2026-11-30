@@ -1,5 +1,6 @@
 /* c-onversor.exe entry point: command line, single instance, WebView2 window. */
 #include "app.h"
+#include "cv_winrt.h"
 #include <shellapi.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,14 +12,14 @@ static void bring_front_cb(webview_t w, void *arg) { (void)arg; wv2_bring_to_fro
 
 static void on_instance_files(char **paths, size_t n, void *user) {
     (void)user;
-    if (n > 0) ipc_received_paths("instance", paths, n, 1);
+    if (n > 0) ipc_received_paths("instance", paths, n, 1, 0);
     if (g_w) webview_dispatch(g_w, bring_front_cb, NULL);
 }
 
-static void on_drop(char **paths, size_t n, const char *drop_id, int recursive) {
+static void on_drop(char **paths, size_t n, const char *drop_id, int recursive, int pdf_only) {
     char src[200];
     _snprintf(src, sizeof src - 1, "drop:%s", drop_id ? drop_id : ""); src[sizeof src - 1] = 0;
-    ipc_received_paths(src, paths, n, recursive);
+    ipc_received_paths(src, paths, n, recursive, pdf_only);
 }
 
 /* Only http://localhost:<port> and http://127.0.0.1:<port> are accepted as dev URLs. */
@@ -96,7 +97,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmd, int show) {
         icon = LoadIconW(hInst, MAKEINTRESOURCEW(1));
         if (hw && icon) { SendMessageW(hw, WM_SETICON, ICON_BIG, (LPARAM)icon); SendMessageW(hw, WM_SETICON, ICON_SMALL, (LPARAM)icon); }
         chrome_install(hw);
-        if (nfiles > 0) ipc_received_paths("cli", files, nfiles, 1);
+        if (nfiles > 0) ipc_received_paths("cli", files, nfiles, 1, 0);
         watch_restart(&st);
         wv2_navigate(g_w);
         webview_run(g_w);
@@ -105,11 +106,13 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmd, int show) {
     /* shutdown: cancel jobs, kill LibreOffice children, stop watchers, join threads (<= 3 s) */
     events_shutdown();   /* no more UI dispatches: webview_dispatch from worker threads can block once the loop has exited */
     jobs_shutdown();
+    cv_winrt_shutdown();   /* drop cached PDF documents once no job can render any more */
     watch_stop();
     si_stop();
     ipc_shutdown();
     webview_destroy(g_w);
     g_w = NULL;
     settings_free(&st);
+    cv_winrt_exit_process(rc);   /* never returns: skips DLL detach (Direct2D/GPU driver fault at exit) */
     return rc;
 }

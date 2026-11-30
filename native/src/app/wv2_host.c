@@ -112,7 +112,7 @@ static com_obj h_res = {&vt_res};
 /* ----------------------------------------------- WebMessageReceived (file drop) */
 DEFINE_HANDLER_BASE(msg, ICoreWebView2WebMessageReceivedEventHandler, IID_ICoreWebView2WebMessageReceivedEventHandler)
 static HRESULT STDMETHODCALLTYPE msg_Invoke(ICoreWebView2WebMessageReceivedEventHandler *This, ICoreWebView2 *sender, ICoreWebView2WebMessageReceivedEventArgs *args) {
-    LPWSTR src = NULL, text = NULL; char *u8 = NULL; yyjson_doc *doc = NULL; yyjson_val *root, *m, *id, *rec;
+    LPWSTR src = NULL, text = NULL; char *u8 = NULL; yyjson_doc *doc = NULL; yyjson_val *root, *m, *id, *rec, *pur; int pdf_only = 0;
     ICoreWebView2WebMessageReceivedEventArgs2 *args2 = NULL; ICoreWebView2ObjectCollectionView *coll = NULL;
     char **paths = NULL; size_t n = 0; UINT count = 0, i; (void)This; (void)sender;
     if (FAILED(ICoreWebView2WebMessageReceivedEventArgs_get_Source(args, &src)) || !src) return S_OK;
@@ -128,7 +128,8 @@ static HRESULT STDMETHODCALLTYPE msg_Invoke(ICoreWebView2WebMessageReceivedEvent
     root = doc ? yyjson_doc_get_root(doc) : NULL;
     m = root && yyjson_is_obj(root) ? yyjson_obj_get(root, "conversor") : NULL;
     if (!m || !yyjson_is_str(m) || strcmp(yyjson_get_str(m), "drop")) { yyjson_doc_free(doc); return S_OK; }
-    id = yyjson_obj_get(root, "dropId"); rec = yyjson_obj_get(root, "recursive");
+    id = yyjson_obj_get(root, "dropId"); rec = yyjson_obj_get(root, "recursive"); pur = yyjson_obj_get(root, "purpose");
+    if (pur && yyjson_is_str(pur) && !strcmp(yyjson_get_str(pur), "pdf")) pdf_only = 1;
     if (SUCCEEDED(ICoreWebView2WebMessageReceivedEventArgs_QueryInterface(args, &IID_ICoreWebView2WebMessageReceivedEventArgs2, (void **)&args2)) && args2) {
         if (SUCCEEDED(ICoreWebView2WebMessageReceivedEventArgs2_get_AdditionalObjects(args2, &coll)) && coll) {
             ICoreWebView2ObjectCollectionView_get_Count(coll, &count);
@@ -150,7 +151,7 @@ static HRESULT STDMETHODCALLTYPE msg_Invoke(ICoreWebView2WebMessageReceivedEvent
         }
         ICoreWebView2WebMessageReceivedEventArgs2_Release(args2);
     }
-    if (g_cfg.on_drop) g_cfg.on_drop(paths, n, id && yyjson_is_str(id) && strlen(yyjson_get_str(id)) < 128 ? yyjson_get_str(id) : "", rec && yyjson_is_bool(rec) ? yyjson_get_bool(rec) : 1);
+    if (g_cfg.on_drop) g_cfg.on_drop(paths, n, id && yyjson_is_str(id) && strlen(yyjson_get_str(id)) < 128 ? yyjson_get_str(id) : "", rec && yyjson_is_bool(rec) ? yyjson_get_bool(rec) : 1, pdf_only);
     { size_t k; for (k = 0; k < n; k++) free(paths[k]); free(paths); }
     yyjson_doc_free(doc);
     return S_OK;
