@@ -15,6 +15,7 @@ segure o mouse parado no fim de um traço e ele vira a forma perfeita (reta, cí
 ## Download e instalação
 
 > **Baixe aqui:** [**C-onversor-win64.zip**](https://github.com/FellipeFTeixeira/c-onversor/releases/latest/download/C-onversor-win64.zip)
+> — versão atual: [**0.2.0**](https://github.com/FellipeFTeixeira/c-onversor/releases/tag/v0.2.0) (ferramentas PDF, editor de PDF e OCR)
 > (todas as versões: [Releases](https://github.com/FellipeFTeixeira/c-onversor/releases))
 
 O app é portátil: não tem instalador, basta extrair e abrir.
