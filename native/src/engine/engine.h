@@ -9,6 +9,11 @@
 #include "yyjson.h"
 #include "cv_limits.h"
 
+/* C linkage when included from C++ (the WinRT bridge); purely additive. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define CV_APP_VERSION "0.2.0"
 
 /* ------------------------------------------------------------------ errors */
@@ -259,5 +264,9 @@ typedef struct {
 } cv_jobupdate;
 char *cv_jobupdate_to_json(const cv_jobupdate *u);
 yyjson_mut_val *cv_jobupdate_json(yyjson_mut_doc *doc, const cv_jobupdate *u);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

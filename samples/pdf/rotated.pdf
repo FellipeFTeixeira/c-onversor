@@ -1,0 +1,78 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R 9 0 R 11 0 R] /Count 4 /Rotate 180 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<<  /Length 140 >>
+stream
+1 0 0 rg 36 770 36 36 re f
+BT /F1 28 Tf 120 780 Td (R=0) Tj ET
+0 0 1 rg 523 36 36 36 re f
+BT /F1 12 Tf 72 400 Td (Marcador de rotacao) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R /Rotate 0 >>
+endobj
+6 0 obj
+<<  /Length 141 >>
+stream
+1 0 0 rg 36 770 36 36 re f
+BT /F1 28 Tf 120 780 Td (R=90) Tj ET
+0 0 1 rg 523 36 36 36 re f
+BT /F1 12 Tf 72 400 Td (Marcador de rotacao) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 6 0 R /Rotate 90 >>
+endobj
+8 0 obj
+<<  /Length 154 >>
+stream
+1 0 0 rg 36 770 36 36 re f
+BT /F1 28 Tf 120 780 Td (R=180 \(herdado\)) Tj ET
+0 0 1 rg 523 36 36 36 re f
+BT /F1 12 Tf 72 400 Td (Marcador de rotacao) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 8 0 R  >>
+endobj
+10 0 obj
+<<  /Length 142 >>
+stream
+1 0 0 rg 36 770 36 36 re f
+BT /F1 28 Tf 120 780 Td (R=270) Tj ET
+0 0 1 rg 523 36 36 36 re f
+BT /F1 12 Tf 72 400 Td (Marcador de rotacao) Tj ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 10 0 R /Rotate 270 >>
+endobj
+xref
+0 12
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000152 00000 n 
+0000000249 00000 n 
+0000000441 00000 n 
+0000000577 00000 n 
+0000000770 00000 n 
+0000000907 00000 n 
+0000001113 00000 n 
+0000001240 00000 n 
+0000001435 00000 n 
+trailer
+<< /Size 12 /Root 1 0 R  >>
+startxref
+1575
+%%EOF
