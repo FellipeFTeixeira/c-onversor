@@ -57,6 +57,9 @@ void chrome_install(HWND hw) {
      * argument. Spend it here (honouring a shortcut's "minimized/maximized" setting) so the
      * title-bar buttons' first ShowWindow call is not silently replaced. */
     ShowWindow(hw, SW_SHOWDEFAULT);
+    /* Open maximized, unless the launcher asked for a minimized window. Restoring goes back to
+     * the default 1100x760 size set in main.c. */
+    if (!IsIconic(hw)) ShowWindow(hw, SW_MAXIMIZE);
     SetWindowPos(hw, NULL, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 

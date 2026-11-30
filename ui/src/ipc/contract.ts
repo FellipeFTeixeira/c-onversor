@@ -1,5 +1,5 @@
 /**
- * C-onversor IPC contract — NORMATIVE TYPES (protocol version 1).
+ * C-onversor IPC contract — NORMATIVE TYPES (protocol version 1, with the 0.2 PDF-tools additions).
  *
  * OWNERSHIP: this file is owned by the lead engineer. Worker A (native) and Worker B (ui)
  * must treat it as READ-ONLY. Semantics live in docs/ipc-contract.md; if the two ever
@@ -27,13 +27,14 @@ export type BatchId = string;
 export type JobId = string;
 export type WatchRuleId = string;
 
-export type FileKind = "image" | "document" | "spreadsheet" | "data" | "text" | "unknown";
+export type FileKind = "image" | "document" | "spreadsheet" | "data" | "text" | "pdf" | "unknown";
 
 /** Format detected from CONTENT (magic bytes) first, extension second. */
 export type DetectedFormat =
   | "png" | "jpg" | "webp" | "bmp" | "gif" | "tiff" | "ico" | "heic" | "avif"
   | "docx" | "xlsx" | "pptx" | "odt" | "ods" | "odp" | "doc" | "xls" | "ppt" | "rtf"
-  | "csv" | "tsv" | "json" | "yaml" | "txt";
+  | "csv" | "tsv" | "json" | "yaml" | "txt"
+  | "pdf"; // kind "pdf", targets [] (PDFs are handled by the PDF tools, not by convert.start)
 
 /** Output target ids. "text" = re-encode / line-ending conversion keeping the extension. */
 export type TargetFormat =
@@ -62,7 +63,9 @@ export type ErrorCode =
   | "cancelled"
   | "io_error"
   | "busy"
-  | "internal";
+  | "internal"
+  | "pdf_password_required" // PDF needs a user password to open (not supported in v1)
+  | "ocr_unavailable";      // Windows OCR engine / language not available
 
 export interface IpcError {
   code: ErrorCode;
@@ -179,6 +182,10 @@ export interface JobUpdate {
   warnings?: string[];         // machine ids, see docs §6 (e.g. "animation_flattened")
   /** Present only for jobs created by a watched-folder rule (docs §7). UI keeps these out of the converter queue. */
   watchRuleId?: WatchRuleId;
+  /** Present only for jobs created by pdf.run (docs/pdf-tools.md). UI keeps these out of the converter queue. */
+  tool?: PdfTool;
+  /** pdf.run jobs that write several files (split, extract with separate:true): every file written. `output` is then their folder. */
+  outputs?: WinPath[];
 }
 
 // ---------------------------------------------------------------------------
@@ -227,7 +234,129 @@ export interface Capabilities {
   imageDecode: DetectedFormat[];   // e.g. heic/avif only if the Windows codec is installed
   imageEncode: TargetFormat[];     // targets writable from an image input, including "pdf"
   contextMenu: { registered: boolean };
+  /** Windows OCR (Windows.Media.Ocr). `default` = language the OS would pick from the user profile, or null. */
+  ocr: { available: boolean; languages: OcrLanguage[]; default: string | null };
 }
+
+export interface OcrLanguage {
+  tag: string;   // BCP-47, e.g. "pt-BR"
+  name: string;  // localized display name, e.g. "Português (Brasil)"
+}
+
+// ---------------------------------------------------------------------------
+// PDF tools (semantics: docs/pdf-tools.md)
+// ---------------------------------------------------------------------------
+
+/** "purpose" of a file selection: "convert" (default, converter rules) or "pdf" (only PDFs accepted). */
+export type FilePurpose = "convert" | "pdf";
+
+export interface PdfPageInfo {
+  /** Displayed size in points (visible box = CropBox clipped to MediaBox, /Rotate applied). */
+  width: number;
+  height: number;
+  rotation: 0 | 90 | 180 | 270;   // effective /Rotate of the page
+  hasText: boolean;               // the page already carries fonts (likely has a text layer)
+}
+
+export interface PdfInfo {
+  path: WinPath;
+  name: string;
+  size: number;
+  pageCount: number;
+  pages: PdfPageInfo[];
+}
+
+export type PdfTool =
+  | "merge" | "split" | "remove" | "extract" | "organize"
+  | "rotate" | "pageNumbers" | "crop" | "edit" | "ocr";
+
+/** Page indices are 0-based everywhere. Angles are clockwise and ADDED to the page's current rotation. */
+export type QuarterTurn = 90 | 180 | 270;
+export type Hex = string;   // "#rrggbb"
+
+/**
+ * Display-space geometry (all edit items): PDF points, origin at the top-left corner of the page
+ * as displayed (PdfPageInfo.width x height), x to the right, y downwards.
+ */
+export interface PdfPoint { x: number; y: number }
+
+export type PdfFont = "helvetica" | "times" | "courier";
+
+export interface PdfTextItem {
+  type: "text";
+  page: number;
+  /** Top-left corner of the text block. Baseline of line i: see docs/pdf-tools.md "Text metrics". */
+  x: number;
+  y: number;
+  /** One entry per line; dx = offset of the line start from x, in points (UI measures widths for center/right alignment). */
+  lines: { text: string; dx: number }[];
+  font: PdfFont;
+  bold: boolean;
+  italic: boolean;
+  size: number;          // 4..400 pt
+  color: Hex;
+  opacity: number;       // 0..1
+}
+
+export interface PdfImageItem {
+  type: "image";
+  page: number;
+  x: number; y: number; width: number; height: number;   // image is stretched to this box
+  path: WinPath;         // png/jpg/webp/bmp/gif/tiff (first frame); alpha kept
+  opacity: number;
+}
+
+export interface PdfInkItem {
+  type: "ink";
+  page: number;
+  points: PdfPoint[];    // polyline, 1..20000 points (a single point = a dot)
+  strokeWidth: number;   // 0.25..100 pt, round caps and joins
+  color: Hex;
+  opacity: number;
+}
+
+export interface PdfShapeStyle {
+  strokeColor: Hex | null;   // null = no outline
+  strokeWidth: number;       // 0.25..100 pt
+  fillColor: Hex | null;     // null = no fill (ignored for line/arrow)
+  opacity: number;
+}
+
+export type PdfShapeItem = PdfShapeStyle & { page: number } & (
+  | { type: "rect"; x: number; y: number; width: number; height: number; rotation?: number }    // degrees, clockwise, around the centre
+  | { type: "ellipse"; x: number; y: number; width: number; height: number; rotation?: number } // bounding box before rotation
+  | { type: "line"; from: PdfPoint; to: PdfPoint }
+  | { type: "arrow"; from: PdfPoint; to: PdfPoint }       // head at `to`, geometry in docs/pdf-tools.md "Arrow"
+  | { type: "polygon"; points: PdfPoint[]; closed: boolean } // 2..1000 points; closed=false = polyline
+);
+
+export type PdfEditItem = PdfTextItem | PdfImageItem | PdfInkItem | PdfShapeItem;
+
+export type PageNumberPosition =
+  | "top-left" | "top-center" | "top-right" | "bottom-left" | "bottom-center" | "bottom-right";
+
+export type PdfOperation =
+  | { tool: "merge"; inputs: WinPath[]; outputName?: string }                       // 2..200 inputs
+  | { tool: "split"; input: WinPath; mode: "every_page" }
+  | { tool: "split"; input: WinPath; mode: "every_n"; n: number }                    // n >= 1
+  | { tool: "split"; input: WinPath; mode: "ranges"; ranges: [number, number][] }    // inclusive, 1..500 ranges, may overlap
+  | { tool: "remove"; input: WinPath; pages: number[] }                              // must leave >= 1 page
+  | { tool: "extract"; input: WinPath; pages: number[]; separate: boolean }          // order of `pages` is kept; separate = one file per page
+  | { tool: "organize"; inputs: WinPath[]; pages: { file: number; page: number; rotate?: 0 | QuarterTurn }[]; outputName?: string }
+  | { tool: "rotate"; input: WinPath; rotations: { page: number; angle: QuarterTurn }[] } // pages not listed stay as they are
+  | {
+      tool: "pageNumbers"; input: WinPath;
+      pages?: number[];          // pages that get a number (default: all), ascending, no duplicates
+      startAt: number;           // number printed on the first numbered page (0..100000)
+      format: string;            // 1..64 chars, tokens {n} and {total}; e.g. "{n}", "{n} / {total}", "Página {n} de {total}"
+      position: PageNumberPosition;
+      marginPt: number;          // 0..144, distance from the page edges
+      size: number;              // 4..72 pt, Helvetica
+      color: Hex;
+    }
+  | { tool: "crop"; input: WinPath; box: { x: number; y: number; width: number; height: number }; pages?: number[] } // box in FRACTIONS 0..1 of each displayed page; default all pages
+  | { tool: "edit"; input: WinPath; items: PdfEditItem[] }                          // 1..5000 items
+  | { tool: "ocr"; input: WinPath; language: string; skipPagesWithText: boolean };
 
 // ---------------------------------------------------------------------------
 // Commands: name -> [request payload, response]
@@ -249,11 +378,17 @@ export interface Commands {
   "app.getCapabilities": [Record<string, never>, Capabilities];
 
   "files.inspect": [
-    { paths: WinPath[]; recursive?: boolean },          // recursive default true
+    { paths: WinPath[]; recursive?: boolean; purpose?: FilePurpose },          // recursive default true
     { files: FileInfo[]; skipped: SkippedPath[] },
   ];
   "files.pick": [
-    { mode: "files" | "folder"; filter?: "all" | "images" | "documents" | "data" | "text"; recursive?: boolean },
+    {
+      mode: "files" | "folder";
+      filter?: "all" | "images" | "documents" | "data" | "text" | "pdf";
+      recursive?: boolean;
+      purpose?: FilePurpose;   // default "convert"
+      multiple?: boolean;      // files mode only, default true
+    },
     { files: FileInfo[]; skipped: SkippedPath[] },      // cancelled dialog -> both empty
   ];
   "output.pickFolder": [{ initial?: WinPath | null }, { path: WinPath | null }];
@@ -275,6 +410,16 @@ export interface Commands {
 
   /** Frameless window controls for the UI title bar ("state" only queries). */
   "window.control": [{ action: "state" | "minimize" | "toggleMaximize" | "close" }, { maximized: boolean }];
+
+  /** PDF tools (docs/pdf-tools.md). */
+  "pdf.info": [{ path: WinPath }, PdfInfo];
+  /** Renders one page as displayed (white background). width: 16..4096 px, quality 1..100 (default 85). JPEG data URL. */
+  "pdf.render": [{ path: WinPath; page: number; width: number; quality?: number }, { dataUrl: string; width: number; height: number }];
+  /** Preview of an image file (for image items in the PDF editor). PNG data URL, longest side <= maxSize (16..2048);
+   *  width/height = ORIGINAL pixel size after EXIF orientation. Errors as files.inspect + decode_failed / too_large. */
+  "image.preview": [{ path: WinPath; maxSize: number }, { dataUrl: string; width: number; height: number }];
+  /** Starts one PDF job (single-job batch; every job.update carries `tool`). Cancel with convert.cancel. */
+  "pdf.run": [{ op: PdfOperation; output: OutputSpec }, { batchId: BatchId; jobId: JobId }];
 }
 
 export type CommandName = keyof Commands;
@@ -290,6 +435,7 @@ export interface Events {
   "files.received": {
     source: "drop" | "instance" | "cli";
     dropId?: string;
+    purpose?: FilePurpose;   // echoed from the DropMessage (drops only)
     files: FileInfo[];
     skipped: SkippedPath[];
     error?: IpcError;        // e.g. drop could not resolve any path
@@ -327,6 +473,7 @@ export interface DropMessage {
   conversor: "drop";
   dropId: string;            // UI-generated, echoed back in files.received
   recursive: boolean;
+  purpose?: FilePurpose;     // default "convert"; "pdf" = keep only PDFs (others go to skipped as unsupported_format)
 }
 
 declare global {
