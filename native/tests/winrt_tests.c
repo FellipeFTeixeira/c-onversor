@@ -14,7 +14,6 @@ static int g_fail, g_checks;
 #define DATA "native/tests/data/"
 
 /* Defined by the bridge, declared here because cv_winrt.h is lead-owned. Ends the process without DLL detach. */
-void cv_winrt_exit_process(int code);
 
 static const uint8_t *px(const uint8_t *bgra, int w, int x, int y) { return bgra + ((size_t)y * w + x) * 4; }
 static int is_dark(const uint8_t *p) { return p[0] < 80 && p[1] < 80 && p[2] < 80; }

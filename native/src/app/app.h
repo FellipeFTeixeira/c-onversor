@@ -4,6 +4,7 @@
 
 #include "engine.h"
 #include "webview/webview.h"
+#include "cv_winrt.h"
 
 /* ------------------------------------------------------------ settings.c */
 typedef struct {
@@ -112,9 +113,6 @@ int wv2_setup(webview_t w, const wv2_config *cfg);
 void wv2_navigate(webview_t w);
 void wv2_bring_to_front(webview_t w);
 int wv2_ui_found(void);
-
-/* winrt_bridge.cpp: cv_winrt_shutdown + fflush + TerminateProcess (no DLL detach; a GPU driver faults during it). */
-void cv_winrt_exit_process(int code);
 
 /* -------------------------------------------------------- window_chrome.c */
 /* Removes the native caption (the UI draws its own title bar). Call once, on the UI thread. */

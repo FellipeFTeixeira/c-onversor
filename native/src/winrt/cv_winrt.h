@@ -34,6 +34,11 @@ cv_code cv_winrt_render_png_file(const char *path, int page, int width_px, const
  * plus "default": the tag OcrEngine would pick from the user profile languages, or null. */
 yyjson_mut_val *cv_winrt_ocr_caps_json(yyjson_mut_doc *d);
 
+/* Runs cv_winrt_shutdown, flushes stdio and ends the process with `code` WITHOUT running DLL detach.
+ * Every executable that rendered a page must exit through this: on some GPU drivers Direct2D (used by
+ * Windows.Data.Pdf) faults during DLL detach at process exit (seen with AMD atidxx64.dll). Never returns. */
+void cv_winrt_exit_process(int code);
+
 /* Drops cached documents (call on shutdown, or before deleting/overwriting a file the cache may hold). */
 void cv_winrt_shutdown(void);
 

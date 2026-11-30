@@ -81,7 +81,10 @@ int jobs_is_output(const char *path) {
 static void fill_pdf_fields(job_t *j, cv_jobupdate *u) {
     if (!j->op) return;
     u->tool = cv_pdf_op_tool(j->op);
-    if (j->pout.n_files > 0) { u->outputs = (const char *const *)j->pout.files; u->n_outputs = j->pout.n_files; }
+    /* `outputs` only for multi-file results (output = their folder), per contract.ts */
+    if (j->pout.n_files > 1 || (j->pout.n_files == 1 && j->pout.primary && !cv_path_equal(j->pout.primary, j->pout.files[0]))) {
+        u->outputs = (const char *const *)j->pout.files; u->n_outputs = j->pout.n_files;
+    }
 }
 
 static void emit_update(job_t *j) {

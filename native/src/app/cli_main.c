@@ -95,7 +95,9 @@ static int cmd_pdf_run(int argc, char **argv) {
     u.state = rc == CV_OK ? (skipped ? "skipped" : "done") : (rc == CV_E_CANCELLED ? "cancelled" : "failed");
     u.progress = rc == CV_OK ? 1.0 : 0.0; u.stage = "done"; u.output = outs.primary; u.err = rc == CV_OK ? NULL : &err; u.warn = &ctx.warn;
     u.tool = cv_pdf_op_tool(op);
-    u.outputs = (const char *const *)outs.files; u.n_outputs = outs.n_files;
+    if (outs.n_files > 1 || (outs.n_files == 1 && outs.primary && !cv_path_equal(outs.primary, outs.files[0]))) {
+        u.outputs = (const char *const *)outs.files; u.n_outputs = outs.n_files;   /* multi-file results only */
+    }
     js = cv_jobupdate_to_json(&u);
     if (js) { fputs(js, stdout); fputc('\n', stdout); free(js); }
     cv_pdf_outputs_free(&outs);
@@ -104,7 +106,7 @@ static int cmd_pdf_run(int argc, char **argv) {
     return rc == CV_OK ? 0 : 1;
 }
 
-int wmain(int argc, wchar_t **wargv) {
+static int cli_main(int argc, wchar_t **wargv) {
     char **argv = utf8_args(argc, wargv); const char *cmd;
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     if (argc < 2) { usage(); return 2; }
@@ -184,4 +186,10 @@ int wmain(int argc, wchar_t **wargv) {
     }
     usage();
     return 2;
+}
+
+/* Exit through the WinRT bridge: skips DLL detach, where Direct2D (Windows.Data.Pdf) can fault on some GPU drivers. */
+int wmain(int argc, wchar_t **wargv) {
+    cv_winrt_exit_process(cli_main(argc, wargv));
+    return 0;
 }
