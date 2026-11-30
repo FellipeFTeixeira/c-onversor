@@ -9,7 +9,12 @@
 #include "yyjson.h"
 #include "cv_limits.h"
 
-#define CV_APP_VERSION "0.1.1"
+/* C linkage when included from C++ (the WinRT bridge); purely additive. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define CV_APP_VERSION "0.2.0"
 
 /* ------------------------------------------------------------------ errors */
 typedef enum {
@@ -19,6 +24,7 @@ typedef enum {
     CV_E_UNSUPPORTED_STRUCTURE, CV_E_DECODE_FAILED, CV_E_ENCODE_FAILED, CV_E_TOO_LARGE,
     CV_E_LIMIT_EXCEEDED, CV_E_LIBREOFFICE_MISSING, CV_E_LIBREOFFICE_FAILED, CV_E_TIMEOUT,
     CV_E_CANCELLED, CV_E_IO_ERROR, CV_E_BUSY, CV_E_INTERNAL,
+    CV_E_PDF_PASSWORD_REQUIRED, CV_E_OCR_UNAVAILABLE,
     CV_E__COUNT
 } cv_code;
 
@@ -42,7 +48,7 @@ cv_code cv_fail_win32(cv_error *e, cv_code c, DWORD win32, const char *path, con
 cv_code cv_code_from_win32(DWORD w);
 
 /* --------------------------------------------------------------- warnings */
-typedef struct { const char *ids[12]; int n; } cv_warnings;
+typedef struct { const char *ids[16]; int n; } cv_warnings;
 void cv_warn(cv_warnings *w, const char *id);
 
 /* ----------------------------------------------------------------- formats */
@@ -81,6 +87,10 @@ cv_code cv_inspect_one(const char *path, cv_fileinfo *out, cv_error *err);
 /* Expand files/folders. `cancel` may be NULL. */
 void cv_inspect_paths(const char *const *paths, size_t n, int recursive, volatile LONG *cancel,
                       cv_inspect_result *out);
+/* Same as cv_inspect_paths; pdf_only != 0 = FilePurpose "pdf": keep only files whose format is "pdf",
+ * everything else goes to skipped as unsupported_format (docs/pdf-tools.md §3). Worker A implements it. */
+void cv_inspect_paths_purpose(const char *const *paths, size_t n, int recursive, int pdf_only, volatile LONG *cancel,
+                              cv_inspect_result *out);
 int cv_detect_buffer(const uint8_t *head, size_t n, const char *ext, const char **format, const char **kind,
                      unsigned *targets);
 
@@ -249,8 +259,14 @@ typedef struct {
     const char *batch_id, *job_id, *watch_rule_id; const char *const *inputs; int n_inputs; cv_target target;
     const char *state; double progress; const char *stage; const char *output;
     const cv_error *err; const cv_warnings *warn;
+    const char *tool;                          /* pdf.run jobs: PdfTool name, else NULL */
+    const char *const *outputs; int n_outputs; /* pdf.run multi-file results, else NULL/0 */
 } cv_jobupdate;
 char *cv_jobupdate_to_json(const cv_jobupdate *u);
 yyjson_mut_val *cv_jobupdate_json(yyjson_mut_doc *doc, const cv_jobupdate *u);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

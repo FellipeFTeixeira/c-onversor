@@ -170,6 +170,71 @@ try {
     $r1 = Invoke-Cvt @("convert", "--to", "jpg", "--conflict", "rename", $p)
     $r2 = Invoke-Cvt @("convert", "--to", "jpg", "--conflict", "rename", $p)
     Check "11 second conversion becomes 'sample (1).jpg'" ((Split-Path $r1.json.output -Leaf) -eq "sample.jpg" -and (Split-Path $r2.json.output -Leaf) -eq "sample (1).jpg") ($r1.json.output + " / " + $r2.json.output)
+
+    # 12. PDF tools
+    $pd = Join-Path $tmp "pdf"
+    $pdfOut = Join-Path $tmp "pdfout"
+    New-Item -ItemType Directory -Path $pdfOut | Out-Null
+    $enc = New-Object Text.UTF8Encoding($false)
+    function Pdf-Pages([string]$p) { $i = Invoke-Cvt @("pdf-info", $p); if ($i.code -eq 0) { return [int]$i.json.pageCount } else { return -1 } }
+    function Pdf-Run($op) {
+        $f = Join-Path $tmp ("op" + [guid]::NewGuid().ToString("N") + ".json")
+        [IO.File]::WriteAllText($f, ($op | ConvertTo-Json -Depth 12 -Compress), $enc)
+        return Invoke-Cvt @("pdf-run", "--op-file", $f, "--out", $pdfOut)
+    }
+    $t3 = Join-Path $pd "text-3p.pdf"; $rot = Join-Path $pd "rotated.pdf"
+    $expect = @{ "text-3p.pdf" = 3; "rotated.pdf" = 4; "cropbox.pdf" = 1; "scan-ptbr.pdf" = 1; "landscape-mixed.pdf" = 2 }
+    foreach ($k in $expect.Keys) {
+        Check ("12a pdf-info " + $k) ((Pdf-Pages (Join-Path $pd $k)) -eq $expect[$k])
+    }
+    $r = Invoke-Cvt @("pdf-info", (Join-Path $pd "encrypted-user.pdf"))
+    Check "12b pdf-info encrypted -> pdf_password_required" ($r.code -eq 1 -and $r.json.error.code -eq "pdf_password_required") ($r.lines -join " | ")
+    $r = Invoke-Cvt @("pdf-info", (Join-Path $pd "broken.pdf"))
+    Check "12c pdf-info broken -> recovered or decode_failed" (($r.code -eq 0) -or ($r.json.error.code -eq "decode_failed")) ($r.lines -join " | ")
+    $r = Invoke-Cvt @("inspect", "--purpose", "pdf", $t3)
+    Check "12d inspect of a PDF reports kind pdf" ($r.json.files[0].kind -eq "pdf" -and $r.json.files[0].detectedFormat -eq "pdf" -and $r.json.files[0].targets.Count -eq 0) ($r.lines -join " | ")
+    $r = Invoke-Cvt @("inspect", $t3)
+    Check "12e plain inspect still skips a PDF" ($r.json.files.Count -eq 0 -and $r.json.skipped[0].reason -eq "unsupported_format") ($r.lines -join " | ")
+    $r = Invoke-Cvt @("caps")
+    Check "12f caps has ocr" ($null -ne $r.json.ocr) ($r.lines -join " | ")
+
+    $r = Pdf-Run @{ tool = "merge"; inputs = @($t3, $rot) }
+    Check "12g merge -> 7 pages" ($r.code -eq 0 -and $r.json.tool -eq "merge" -and (Pdf-Pages $r.json.output) -eq 7) ($r.lines -join " | ")
+    $r = Pdf-Run @{ tool = "split"; input = $t3; mode = "ranges"; ranges = @(@(0, 1), @(2, 2)) }
+    $okn = ($r.code -eq 0 -and $r.json.outputs.Count -eq 2 -and (Pdf-Pages $r.json.outputs[0]) -eq 2 -and (Pdf-Pages $r.json.outputs[1]) -eq 1)
+    Check "12h split ranges -> 2 files (2 + 1 pages)" $okn ($r.lines -join " | ")
+    $r = Pdf-Run @{ tool = "organize"; inputs = @($t3, $rot); pages = @(@{ file = 1; page = 0 }, @{ file = 0; page = 2; rotate = 90 }, @{ file = 0; page = 2 }) }
+    Check "12i organize -> 3 pages" ($r.code -eq 0 -and (Pdf-Pages $r.json.output) -eq 3) ($r.lines -join " | ")
+    $r = Pdf-Run @{ tool = "rotate"; input = $t3; rotations = @(@{ page = 0; angle = 90 }) }
+    $ri = if ($r.code -eq 0) { (Invoke-Cvt @("pdf-info", $r.json.output)).json } else { $null }
+    Check "12j rotate -> page 1 rotation 90" ($ri -and $ri.pageCount -eq 3 -and $ri.pages[0].rotation -eq 90 -and $ri.pages[1].rotation -eq 0) ($r.lines -join " | ")
+    $r = Pdf-Run @{ tool = "pageNumbers"; input = $t3; startAt = 1; format = "P" + [char]0xE1 + "gina {n} de {total}"; position = "bottom-center"; marginPt = 24; size = 12; color = "#000000" }
+    Check "12k pageNumbers -> 3 pages" ($r.code -eq 0 -and (Pdf-Pages $r.json.output) -eq 3) ($r.lines -join " | ")
+    $r = Pdf-Run @{ tool = "crop"; input = $rot; box = @{ x = 0.1; y = 0.1; width = 0.8; height = 0.8 } }
+    $ri = if ($r.code -eq 0) { (Invoke-Cvt @("pdf-info", $r.json.output)).json } else { $null }
+    Check "12l crop -> 4 pages with a smaller visible area" ($ri -and $ri.pageCount -eq 4 -and [math]::Abs($ri.pages[0].width - 476) -lt 1) ($r.lines -join " | ")
+    $png = Join-Path $tmp "sample.png"
+    $style = @{ strokeColor = "#ff0000"; strokeWidth = 2; fillColor = "#ffff00"; opacity = 0.8 }
+    $items = @(
+        @{ type = "text"; page = 0; x = 72; y = 100; lines = @(@{ text = "Ol" + [char]0xE1 + " mundo"; dx = 0 }); font = "helvetica"; bold = $true; italic = $false; size = 24; color = "#0000ff"; opacity = 1 },
+        @{ type = "image"; page = 0; x = 300; y = 300; width = 100; height = 100; path = $png; opacity = 1 },
+        @{ type = "ink"; page = 0; points = @(@{ x = 10; y = 10 }, @{ x = 50; y = 80 }, @{ x = 90; y = 20 }); strokeWidth = 3; color = "#00aa00"; opacity = 1 },
+        (@{ type = "rect"; page = 0; x = 36; y = 36; width = 100; height = 50; rotation = 10 } + $style),
+        (@{ type = "ellipse"; page = 1; x = 100; y = 100; width = 200; height = 100 } + $style),
+        (@{ type = "line"; page = 1; from = @{ x = 10; y = 10 }; to = @{ x = 200; y = 200 } } + $style),
+        (@{ type = "arrow"; page = 1; from = @{ x = 10; y = 300 }; to = @{ x = 200; y = 250 } } + $style),
+        (@{ type = "polygon"; page = 2; points = @(@{ x = 10; y = 10 }, @{ x = 100; y = 10 }, @{ x = 60; y = 90 }); closed = $true } + $style)
+    )
+    $r = Pdf-Run @{ tool = "edit"; input = $t3; items = $items }
+    Check "12m edit (one of each item type) -> 3 pages" ($r.code -eq 0 -and (Pdf-Pages $r.json.output) -eq 3) ($r.lines -join " | ")
+    $r = Pdf-Run @{ tool = "remove"; input = $t3; pages = @(1) }
+    Check "12n remove -> 2 pages" ($r.code -eq 0 -and (Pdf-Pages $r.json.output) -eq 2) ($r.lines -join " | ")
+    $r = Pdf-Run @{ tool = "extract"; input = $t3; pages = @(2, 0); separate = $false }
+    Check "12o extract -> 2 pages" ($r.code -eq 0 -and (Pdf-Pages $r.json.output) -eq 2) ($r.lines -join " | ")
+    $r = Invoke-Cvt @("pdf-run", "--op", '{"tool":"remove","input":"nope.pdf","pages":[0]}', "--out", $pdfOut)
+    Check "12p missing input -> failed not_found" ($r.code -eq 1 -and $r.json.error.code -eq "not_found") ($r.lines -join " | ")
+    $r = Invoke-Cvt @("pdf-run", "--op", '{"tool":"remove","input":"x.pdf","pages":"a"}')
+    Check "12q invalid op -> exit 2" ($r.code -eq 2)
 }
 finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

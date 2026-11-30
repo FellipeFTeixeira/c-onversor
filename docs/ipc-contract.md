@@ -54,6 +54,7 @@ Rules:
 | `shell.reveal` | `SHOpenFolderAndSelectItems` for an existing path (file or folder); any existing path is allowed (not limited to outputs). Missing path ⇒ `not_found`. |
 | `shell.open` | `ShellExecuteW(open)` — **only** for paths produced as job outputs in this process; otherwise `access_denied`. |
 | `watch.status` | Live status of each rule in settings. |
+| `pdf.info` / `pdf.render` / `pdf.run` | PDF tools (v0.2): see `docs/pdf-tools.md`. `files.inspect` / `files.pick` / the drop message also take `purpose` ("convert" default, or "pdf"). |
 | `window.control` | `{action}`: `state` (query only), `minimize`, `toggleMaximize`, `close`; resolves `{maximized}`. Unknown action ⇒ `invalid_request` (`details.field = "action"`). The main window has no native caption: the UI draws the title bar, marks it with CSS `app-region: drag` (WebView2 non-client region support: drag, double-click maximize, system menu) and uses this command for its buttons. Native emits `window.changed {maximized}` when the state changes. |
 
 ## 4. Format matrix (native is authoritative via `FileInfo.targets`)

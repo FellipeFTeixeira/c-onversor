@@ -132,7 +132,7 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
       const items = [...state.items];
       const index = new Map(items.map((it, k) => [it.id, k]));
       for (const u of action.jobs) {
-        if (u.watchRuleId) continue; // watch-rule jobs never belong to the queue
+        if (u.watchRuleId || u.tool) continue; // watch-rule and PDF-tool jobs never belong to the queue
         jobs[u.jobId] = u;
         for (const p of u.inputs) {
           const k = index.get(p);
@@ -147,7 +147,7 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
       return { ...state, jobs, items };
     }
     case "job.update": {
-      if (action.update.watchRuleId) return state;
+      if (action.update.watchRuleId || action.update.tool) return state;
       const prev = state.jobs[action.update.jobId];
       // Never move a job backwards out of a final state (late/duplicate events).
       if (prev && isFinalState(prev.state)) return state;

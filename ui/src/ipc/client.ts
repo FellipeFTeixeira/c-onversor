@@ -4,6 +4,7 @@ import {
   type CommandName,
   type DropMessage,
   type ErrorCode,
+  type FilePurpose,
   type EventName,
   type Events,
   type IpcError,
@@ -139,10 +140,10 @@ let dropCounter = 0;
  * Sends the dropped File objects to the host. Returns the dropId to correlate with the
  * `files.received` event, or null if the host API is unavailable.
  */
-export function postDrop(files: ArrayLike<unknown>, recursive = true): string | null {
+export function postDrop(files: ArrayLike<unknown>, recursive = true, purpose?: FilePurpose): string | null {
   if (!canPostDrop()) return null;
   const dropId = `d_${Date.now().toString(36)}_${++dropCounter}`;
-  const msg: DropMessage = { conversor: "drop", dropId, recursive };
+  const msg: DropMessage = { conversor: "drop", dropId, recursive, ...(purpose === "pdf" ? { purpose } : {}) };
   window.chrome!.webview!.postMessageWithAdditionalObjects!(JSON.stringify(msg), files);
   return dropId;
 }

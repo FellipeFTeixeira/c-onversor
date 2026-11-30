@@ -10,7 +10,7 @@ static const char *k_code_names[CV_E__COUNT] = {
     "ok", "invalid_request", "unknown_command", "protocol_mismatch", "not_found", "access_denied",
     "unsupported_format", "unsupported_conversion", "unsupported_structure", "decode_failed",
     "encode_failed", "too_large", "limit_exceeded", "libreoffice_missing", "libreoffice_failed", "timeout",
-    "cancelled", "io_error", "busy", "internal"};
+    "cancelled", "io_error", "busy", "internal", "pdf_password_required", "ocr_unavailable"};
 
 const char *cv_code_name(cv_code c) { return (c >= 0 && c < CV_E__COUNT) ? k_code_names[c] : "internal"; }
 
@@ -409,6 +409,12 @@ yyjson_mut_val *cv_jobupdate_json(yyjson_mut_doc *d, const cv_jobupdate *u) {
     else yyjson_mut_obj_add_real(d, o, "progress", u->progress);
     yyjson_mut_obj_add_str(d, o, "stage", u->stage);
     if (u->output) yyjson_mut_obj_add_strcpy(d, o, "output", u->output);
+    if (u->tool) yyjson_mut_obj_add_str(d, o, "tool", u->tool);
+    if (u->outputs && u->n_outputs > 0) {
+        yyjson_mut_val *oa = yyjson_mut_arr(d);
+        for (i = 0; i < u->n_outputs; i++) yyjson_mut_arr_add_strcpy(d, oa, u->outputs[i]);
+        yyjson_mut_obj_add_val(d, o, "outputs", oa);
+    }
     if (u->err) yyjson_mut_obj_add_val(d, o, "error", cv_error_json(d, u->err));
     if (u->warn && u->warn->n > 0) {
         yyjson_mut_val *w = yyjson_mut_arr(d);

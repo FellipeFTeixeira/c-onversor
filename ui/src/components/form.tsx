@@ -1,4 +1,4 @@
-import { useId, type ButtonHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type InputHTMLAttributes } from "react";
+import { useId, type ComponentProps, type ReactNode, type SelectHTMLAttributes, type InputHTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
 
 export function Panel({ title, children, className, actions, id }: {
@@ -26,7 +26,7 @@ const VARIANTS: Record<BtnVariant, string> = {
 };
 
 export function Button({ variant = "secondary", size = "md", className, ...rest }:
-  ButtonHTMLAttributes<HTMLButtonElement> & { variant?: BtnVariant; size?: "sm" | "md" }) {
+  ComponentProps<"button"> & { variant?: BtnVariant; size?: "sm" | "md" }) {
   return (
     <button
       type="button"

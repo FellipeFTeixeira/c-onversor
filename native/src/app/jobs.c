@@ -1,5 +1,7 @@
 /* Job queue, worker pool, cancellation and job.update / batch.done events. */
 #include "app.h"
+#include "cv_pdf.h"
+#include "cv_winrt.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,6 +32,8 @@ typedef struct job_s {
     ULONGLONG last_emit;
     batch_t *batch;
     int cancelled_before_run;
+    cv_pdf_op *op;            /* pdf.run jobs (NULL for converter jobs); owns the op */
+    cv_pdf_outputs pout;      /* pdf.run results; `output` aliases pout.primary */
 } job_t;
 
 static CRITICAL_SECTION g_cs;
@@ -73,6 +77,16 @@ int jobs_is_output(const char *path) {
 }
 
 /* ------------------------------------------------------------------- events */
+/* pdf.run jobs: tool + every output file (the caller holds j->pout stable: it is only set before the final update). */
+static void fill_pdf_fields(job_t *j, cv_jobupdate *u) {
+    if (!j->op) return;
+    u->tool = cv_pdf_op_tool(j->op);
+    /* `outputs` only for multi-file results (output = their folder), per contract.ts */
+    if (j->pout.n_files > 1 || (j->pout.n_files == 1 && j->pout.primary && !cv_path_equal(j->pout.primary, j->pout.files[0]))) {
+        u->outputs = (const char *const *)j->pout.files; u->n_outputs = j->pout.n_files;
+    }
+}
+
 static void emit_update(job_t *j) {
     cv_jobupdate u; yyjson_mut_doc *d; char *s;
     memset(&u, 0, sizeof u);
@@ -80,6 +94,7 @@ static void emit_update(job_t *j) {
     u.state = k_state[j->state]; u.progress = j->progress; u.stage = j->stage; u.output = j->output;
     u.err = j->state == S_FAILED ? &j->err : NULL;
     u.warn = &j->warn;
+    fill_pdf_fields(j, &u);
     d = yyjson_mut_doc_new(NULL);
     yyjson_mut_doc_set_root(d, cv_jobupdate_json(d, &u));
     s = cv_json_dup(d);
@@ -98,7 +113,9 @@ static void emit_batch_done(const batch_t *b) {
 static void job_free(job_t *j) {
     int i;
     for (i = 0; i < j->n_inputs; i++) free(j->inputs[i]);
-    free(j->inputs); free(j->lo_path); free(j->watch_rule); free(j->output);
+    free(j->inputs); free(j->lo_path); free(j->watch_rule);
+    if (j->op) { cv_pdf_outputs_free(&j->pout); cv_pdf_op_free(j->op); }   /* pout.primary == output */
+    else free(j->output);
     free(j);
 }
 
@@ -107,6 +124,7 @@ static void job_free(job_t *j) {
 static void finalize(job_t *j, int state) {
     batch_t *b = j->batch; int batch_complete = 0;
     if (state == S_DONE && j->output) jobs_note_output(j->output);
+    if (state == S_DONE && j->op) { int i; for (i = 0; i < j->pout.n_files; i++) jobs_note_output(j->pout.files[i]); }
     EnterCriticalSection(&g_cs);
     j->state = state;
     j->progress = state == S_DONE ? 1.0 : 0.0;
@@ -143,8 +161,32 @@ static void on_progress(void *user, double p, const char *stage) {
     LeaveCriticalSection(&g_cs);
 }
 
+static void run_pdf_job(job_t *j) {
+    cv_ctx ctx; int skipped = 0; cv_code rc; cv_pdf_outputs po;
+    EnterCriticalSection(&g_cs);
+    if (j->cancel) { LeaveCriticalSection(&g_cs); j->err.code = CV_OK; finalize(j, S_CANCELLED); return; }
+    j->state = S_RUNNING; j->progress = 0.0; _snprintf(j->stage, sizeof j->stage - 1, "%s", "read"); j->last_emit = GetTickCount64();
+    LeaveCriticalSection(&g_cs);
+    emit_update(j);
+
+    memset(&ctx, 0, sizeof ctx);
+    ctx.cancel = &j->cancel; ctx.on_progress = on_progress; ctx.user = j;
+    cv_error_clear(&j->err);
+    memset(&po, 0, sizeof po);
+    rc = cv_pdf_run(j->op, &j->out, cv_winrt_services(), &ctx, &po, &skipped, &j->err);
+    EnterCriticalSection(&g_cs);   /* jobs_active_json reads these fields */
+    j->warn = ctx.warn;
+    j->pout = po;
+    j->output = po.primary;
+    LeaveCriticalSection(&g_cs);
+    if (rc == CV_OK) finalize(j, skipped ? S_SKIPPED : S_DONE);
+    else if (rc == CV_E_CANCELLED) finalize(j, S_CANCELLED);
+    else finalize(j, S_FAILED);
+}
+
 static void run_job(job_t *j) {
     cv_job cj; cv_ctx ctx; char *output = NULL; int skipped = 0; cv_code rc;
+    if (j->op) { run_pdf_job(j); return; }
     EnterCriticalSection(&g_cs);
     if (j->cancel) { LeaveCriticalSection(&g_cs); j->err.code = CV_OK; finalize(j, S_CANCELLED); return; }
     j->state = S_RUNNING; j->progress = 0.0; _snprintf(j->stage, sizeof j->stage - 1, "%s", "decode"); j->last_emit = GetTickCount64();
@@ -235,6 +277,31 @@ void jobs_submit(const job_request *reqs, int n, const cv_outspec *out, const ch
     free(made);
 }
 
+/* Single-job batch for a pdf.run operation. Takes ownership of `op`. */
+void jobs_submit_pdf(cv_pdf_op *op, const cv_outspec *out, char *batch_id, char *job_id) {
+    batch_t *b = (batch_t *)calloc(1, sizeof *b); job_t *j = (job_t *)calloc(1, sizeof *j);
+    const char *const *ins = NULL; int i, n = cv_pdf_op_inputs(op, &ins);
+    _snprintf(b->id, sizeof b->id - 1, "b_%ld", InterlockedIncrement(&g_batch_seq));
+    b->total = 1; b->start = GetTickCount64();
+    strcpy(batch_id, b->id);
+    j->op = op; j->n_inputs = n;
+    j->inputs = (char **)calloc(n > 0 ? (size_t)n : 1, sizeof(char *));
+    for (i = 0; i < n; i++) { j->inputs[i] = cv_norm_path(ins[i]); if (!j->inputs[i]) j->inputs[i] = _strdup(ins[i]); }
+    j->target = CV_T_PDF; j->out = *out;
+    j->state = S_QUEUED; j->progress = 0.0; strcpy(j->stage, "queued");
+    j->batch = b; strcpy(j->batch_id, b->id);
+    _snprintf(j->id, sizeof j->id - 1, "j_%ld", InterlockedIncrement(&g_job_seq));
+    strcpy(job_id, j->id);
+    emit_update(j);   /* not yet visible to any other thread */
+    EnterCriticalSection(&g_cs);
+    b->next = g_batches; g_batches = b;
+    j->anext = g_active; g_active = j;
+    if (g_qtail) g_qtail->next = j; else g_qhead = j;
+    g_qtail = j;
+    WakeAllConditionVariable(&g_cv);
+    LeaveCriticalSection(&g_cs);
+}
+
 int jobs_cancel(const char *batch_id, const char *job_id) {
     job_t *j, *cancel_now[1024]; int n_now = 0, count = 0, i;
     EnterCriticalSection(&g_cs);
@@ -263,6 +330,7 @@ yyjson_mut_val *jobs_active_json(yyjson_mut_doc *d) {
         memset(&u, 0, sizeof u);
         u.batch_id = j->batch_id; u.watch_rule_id = j->watch_rule; u.job_id = j->id; u.inputs = (const char *const *)j->inputs; u.n_inputs = j->n_inputs; u.target = j->target;
         u.state = k_state[j->state]; u.progress = j->progress; u.stage = j->stage; u.warn = &j->warn;
+        fill_pdf_fields(j, &u);
         yyjson_mut_arr_add_val(arr, cv_jobupdate_json(d, &u));
     }
     LeaveCriticalSection(&g_cs);

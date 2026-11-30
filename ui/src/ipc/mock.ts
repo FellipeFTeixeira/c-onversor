@@ -17,6 +17,11 @@ import {
   type JobSpec,
   type JobUpdate,
   type OutputSpec,
+  type PdfInfo,
+  type PdfOperation,
+  type PdfPageInfo,
+  type PdfTool,
+  type FilePurpose,
   type Settings,
   type SkippedPath,
   type TargetFormat,
@@ -37,6 +42,7 @@ const KNOWN: DetectedFormat[] = [...IMAGE_FORMATS, ...DOC_FORMATS, "xlsx", "csv"
 export function classify(name: string): Pick<FileInfo, "kind" | "detectedFormat" | "targets" | "ext"> {
   const dot = name.lastIndexOf(".");
   const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : "";
+  if (ext === "pdf") return { ext, kind: "pdf", detectedFormat: "pdf", targets: [] };
   const fmt = EXT_ALIAS[ext] ?? (KNOWN.includes(ext as DetectedFormat) ? (ext as DetectedFormat) : null);
   let kind: FileKind = "unknown";
   let targets: TargetFormat[] = [];
@@ -80,6 +86,93 @@ const SAMPLE_FILES = [
   "dados.csv", "clientes.json", "config.yaml", "notas.txt", "foto-erro.png",
 ];
 
+/** Deterministic fake document model for a path (see pdf.info). */
+export function fakePdfInfo(path: string): PdfInfo {
+  const name = baseName(path);
+  const pageCount = /grande/i.test(name) ? 300 : 12;
+  const pages: PdfPageInfo[] = [];
+  for (let i = 0; i < pageCount; i++) {
+    const k = i % 12;
+    if (k === 2) pages.push({ width: 842, height: 595, rotation: 0, hasText: true });
+    else if (k === 4) pages.push({ width: 595, height: 842, rotation: 90, hasText: false });
+    else pages.push({ width: 595, height: 842, rotation: 0, hasText: k % 3 !== 0 });
+  }
+  return { path, name, size: 120_000 + (hash(name) % 4_000_000), pageCount, pages };
+}
+
+const PIXEL_PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+function canvasUrl(w: number, h: number, type: string, q: number | undefined, draw: (ctx: CanvasRenderingContext2D) => void): string {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext("2d");
+  if (!ctx) return PIXEL_PNG; // jsdom has no canvas
+  draw(ctx);
+  return c.toDataURL(type, q);
+}
+
+/** Draws a fake page (heading bar, page number, grey "text" lines). */
+export function fakeRender(path: string, page: number, width: number, quality = 85): { dataUrl: string; width: number; height: number } {
+  const info = fakePdfInfo(path);
+  const pg = info.pages[page];
+  const w = Math.max(16, Math.min(4096, Math.round(width)));
+  const h = Math.max(1, Math.round((w * pg.height) / pg.width));
+  const dataUrl = canvasUrl(w, h, "image/jpeg", quality / 100, (ctx) => {
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, w, h);
+    const u = w / pg.width; // pixels per point
+    ctx.fillStyle = "#e8e8ef";
+    ctx.fillRect(40 * u, 40 * u, pg.width * u - 80 * u, 36 * u);
+    ctx.fillStyle = "#333";
+    ctx.font = `bold ${22 * u}px sans-serif`;
+    ctx.textBaseline = "middle";
+    ctx.fillText(`Página ${page + 1}`, 50 * u, 58 * u);
+    ctx.fillStyle = "#bbb";
+    let seed = hash(path + page);
+    for (let y = 100; y < pg.height - 50; y += 16) {
+      seed = Math.imul(seed ^ y, 2654435761) >>> 0;
+      const frac = pg.hasText || y < 400 ? 0.55 + (seed % 45) / 100 : 0;
+      ctx.fillRect(50 * u, y * u, (pg.width - 100) * frac * u, 6 * u);
+    }
+    ctx.strokeStyle = "#999";
+    ctx.lineWidth = Math.max(1, u);
+    ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+    ctx.fillStyle = "#c8c8d0";
+    ctx.font = `${14 * u}px sans-serif`;
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText(`${info.name} - ${Math.round(pg.width)} x ${Math.round(pg.height)} pt${pg.rotation ? ` - /Rotate ${pg.rotation}` : ""}`, 50 * u, pg.height * u - 24 * u);
+  });
+  return { dataUrl, width: w, height: h };
+}
+
+export function fakeImagePreview(path: string, maxSize: number): { dataUrl: string; width: number; height: number } {
+  const name = baseName(path);
+  const ow = 800 + (hash(name) % 4) * 200;
+  const oh = 600;
+  const k = Math.min(1, maxSize / Math.max(ow, oh));
+  const w = Math.max(1, Math.round(ow * k));
+  const h = Math.max(1, Math.round(oh * k));
+  const hue = hash(name) % 360;
+  const dataUrl = canvasUrl(w, h, "image/png", undefined, (ctx) => {
+    // Transparent corners (alpha) with a coloured badge and a letter: a "logo".
+    ctx.clearRect(0, 0, w, h);
+    const g = ctx.createLinearGradient(0, 0, w, h);
+    g.addColorStop(0, `hsl(${hue},85%,60%)`);
+    g.addColorStop(1, `hsl(${(hue + 60) % 360},85%,55%)`);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(w / 2, h / 2, w * 0.48, h * 0.48, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,0.92)";
+    ctx.font = `bold ${h * 0.5}px sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText((name[0] ?? "C").toUpperCase(), w / 2, h / 2 + h * 0.03);
+  });
+  return { dataUrl, width: ow, height: oh };
+}
+
 function outExt(target: TargetFormat, input: string): string {
   if (target === "text") {
     const n = baseName(input);
@@ -115,6 +208,8 @@ interface MockJob {
   cancelRequested: boolean;
   office: boolean;
   outputName?: string;
+  /** Set for pdf.run jobs. */
+  op?: PdfOperation;
 }
 
 interface MockBatch {
@@ -161,6 +256,11 @@ export function createMock(opts: MockOptions = {}) {
     imageDecode: ["png", "jpg", "webp", "bmp", "gif", "tiff", "ico"],
     imageEncode: ["png", "jpg", "webp", "bmp", "gif", "tiff", "ico", "pdf"],
     contextMenu: { registered: contextMenu },
+    ocr: {
+      available: true,
+      languages: [{ tag: "pt-BR", name: "Português (Brasil)" }, { tag: "en-US", name: "Inglês (Estados Unidos)" }],
+      default: "pt-BR",
+    },
   });
 
   const isFinal = (j: MockJob) => FINAL.includes(j.update.state);
@@ -203,6 +303,17 @@ export function createMock(opts: MockOptions = {}) {
         const first = j.update.inputs[0];
         const spec = batchOutputs.get(j.update.batchId) ?? settings.output;
         const dir = spec.mode === "folder" && spec.folder ? spec.folder : dirName(first);
+        if (j.op) {
+          const r = pdfOutputs(j.op, dir);
+          outputs.add(r.output);
+          r.outputs?.forEach((o) => outputs.add(o));
+          const warnings = pdfWarnings(j.op);
+          push(j, {
+            state: "done", progress: 1, stage: "done", output: r.output,
+            ...(r.outputs ? { outputs: r.outputs } : {}), ...(warnings.length ? { warnings } : {}),
+          });
+          continue;
+        }
         const name = j.update.inputs.length > 1
           ? j.outputName ? (/\.pdf$/i.test(j.outputName) ? j.outputName : `${j.outputName}.pdf`) : `${stem(baseName(first))} (combinado).pdf`
           : `${stem(baseName(first))}.${outExt(j.update.target, first)}`;
@@ -298,21 +409,125 @@ export function createMock(opts: MockOptions = {}) {
     }
   }
 
-  function inspect(paths: string[]): { files: FileInfo[]; skipped: SkippedPath[] } {
+  function inspect(paths: string[], purpose: FilePurpose = "convert"): { files: FileInfo[]; skipped: SkippedPath[] } {
     const files: FileInfo[] = [];
     const skipped: SkippedPath[] = [];
     for (const raw of paths) {
       const path = raw.replace(/\//g, "\\");
       if (!baseName(path).includes(".")) {
         // Extension-less paths are treated as folders: expand into a few sample files.
-        for (const n of ["a.png", "b.jpg", "c.txt"]) files.push(fakeFileInfo(`${path}\\${n}`));
+        for (const n of purpose === "pdf" ? ["a.pdf", "b.pdf"] : ["a.png", "b.jpg", "c.txt"]) files.push(fakeFileInfo(`${path}\\${n}`));
         continue;
       }
       const info = fakeFileInfo(path);
-      if (info.targets.length === 0) skipped.push({ path, reason: "unsupported_format" });
+      if (purpose === "pdf") {
+        if (info.kind === "pdf") files.push(info);
+        else skipped.push({ path, reason: "unsupported_format" });
+      } else if (info.kind === "pdf") files.push(info); // targets [] : the UI points to the PDF tabs
+      else if (info.targets.length === 0) skipped.push({ path, reason: "unsupported_format" });
       else files.push(info);
     }
     return { files, skipped };
+  }
+
+  function pdfOutputs(op: PdfOperation, dir: string): { output: string; outputs?: string[] } {
+    const first = op.tool === "merge" || op.tool === "organize" ? op.inputs[0] : op.input;
+    const st = stem(baseName(first));
+    const named = (n: string | undefined, fallback: string) => (n ? (/\.pdf$/i.test(n) ? n : `${n}.pdf`) : fallback);
+    switch (op.tool) {
+      case "merge": return { output: `${dir}\\${named(op.outputName, `${st} (unido).pdf`)}` };
+      case "organize": return { output: `${dir}\\${named(op.outputName, `${st} (organizado).pdf`)}` };
+      case "split": {
+        const folder = `${dir}\\${st} (dividido)`;
+        const total = fakePdfInfo(first).pageCount;
+        const count = op.mode === "every_page" ? total : op.mode === "every_n" ? Math.ceil(total / op.n) : op.ranges.length;
+        const files = Array.from({ length: count }, (_, i) => `${folder}\\${st} - ${op.mode === "every_page" ? "página" : "parte"} ${i + 1}.pdf`);
+        return { output: folder, outputs: files };
+      }
+      case "extract":
+        if (op.separate) {
+          const folder = `${dir}\\${st} (páginas extraídas)`;
+          return { output: folder, outputs: op.pages.map((p) => `${folder}\\${st} - página ${p + 1}.pdf`) };
+        }
+        return { output: `${dir}\\${st} (extraído).pdf` };
+      case "remove": return { output: `${dir}\\${st} (páginas removidas).pdf` };
+      case "rotate": return { output: `${dir}\\${st} (girado).pdf` };
+      case "pageNumbers": return { output: `${dir}\\${st} (numerado).pdf` };
+      case "crop": return { output: `${dir}\\${st} (recortado).pdf` };
+      case "edit": return { output: `${dir}\\${st} (editado).pdf` };
+      case "ocr": return { output: `${dir}\\${st} (OCR).pdf` };
+    }
+  }
+
+  function pdfWarnings(op: PdfOperation): string[] {
+    const w: string[] = [];
+    if (op.tool === "edit" && op.items.some((it) => it.type === "text" && it.lines.some((l) => /[^\u0000-ÿ–—‘-„•…€]/.test(l.text)))) {
+      w.push("pdf_text_replaced");
+    }
+    if (op.tool === "merge" && op.inputs.length > 2) w.push("pdf_structure_lost");
+    if (op.tool === "ocr" && op.skipPagesWithText && fakePdfInfo(op.input).pages.every((p) => p.hasText)) w.push("ocr_nothing_to_do");
+    return w;
+  }
+
+  function checkPages(pages: number[] | undefined, count: number, field: string) {
+    for (const p of pages ?? []) {
+      if (!Number.isInteger(p) || p < 0 || p >= count) throw err("invalid_request", `page out of range: ${p}`, { field });
+    }
+  }
+
+  function startPdf(op: PdfOperation, output: OutputSpec) {
+    if (!op || typeof op !== "object") throw err("invalid_request", "op missing", { field: "op" });
+    if (output?.mode === "folder" && !output.folder) throw err("invalid_request", "folder required", { field: "output.folder" });
+    const inputs = op.tool === "merge" || op.tool === "organize" ? op.inputs : [op.input];
+    if (!inputs?.length || inputs.some((i) => typeof i !== "string" || !i)) throw err("invalid_request", "inputs", { field: "op.inputs" });
+    for (const i of inputs) {
+      if (/senha/i.test(baseName(i))) throw err("pdf_password_required", "password required", { path: i });
+    }
+    const n = op.tool === "merge" || op.tool === "organize" ? 0 : fakePdfInfo(inputs[0]).pageCount;
+    switch (op.tool) {
+      case "merge":
+        if (op.inputs.length < 2) throw err("invalid_request", "merge needs 2+ inputs", { field: "op.inputs" });
+        break;
+      case "split":
+        if (op.mode === "ranges") for (const [a, b] of op.ranges) checkPages([a, b], n, "op.ranges");
+        if (op.mode === "every_n" && !(op.n >= 1)) throw err("invalid_request", "n", { field: "op.n" });
+        break;
+      case "remove":
+        checkPages(op.pages, n, "op.pages");
+        if (new Set(op.pages).size >= n) throw err("invalid_request", "must keep a page", { field: "op.pages" });
+        break;
+      case "extract":
+        checkPages(op.pages, n, "op.pages");
+        if (!op.pages.length) throw err("invalid_request", "no pages", { field: "op.pages" });
+        break;
+      case "organize":
+        if (!op.pages.length) throw err("invalid_request", "no pages", { field: "op.pages" });
+        break;
+      case "rotate": checkPages(op.rotations.map((r) => r.page), n, "op.rotations"); break;
+      case "pageNumbers": checkPages(op.pages, n, "op.pages"); break;
+      case "crop": checkPages(op.pages, n, "op.pages"); break;
+      case "edit":
+        if (!op.items.length || op.items.length > 5000) throw err("invalid_request", "items", { field: "op.items" });
+        op.items.forEach((it, k) => checkPages([it.page], n, `op.items[${k}].page`));
+        break;
+      case "ocr":
+        if (!op.language) throw err("invalid_request", "language", { field: "op.language" });
+        break;
+    }
+    const batchId = `b_${++batchSeq}`;
+    const id = `j_${++jobSeq}`;
+    batchOutputs.set(batchId, output);
+    const fails = inputs.some((i) => /erro/i.test(baseName(i)));
+    const job: MockJob = {
+      update: { batchId, jobId: id, inputs, target: "pdf", state: "queued", progress: 0, stage: "queued", tool: op.tool as PdfTool },
+      startedAt: null, durationMs: (1500 + (hash(id) % 1500)) * speed, failAt: fails ? 0.5 : null, failCode: "decode_failed",
+      cancelRequested: false, office: false, op,
+    };
+    jobs.set(id, job);
+    emit({ type: "job.update", data: { ...job.update } });
+    batches.set(batchId, { id: batchId, jobIds: [id], startedAt: now(), done: false });
+    startTimer();
+    return { batchId, jobId: id };
   }
 
   function validateJobs(specs: JobSpec[]) {
@@ -392,10 +607,29 @@ export function createMock(opts: MockOptions = {}) {
       case "app.getCapabilities":
         return caps();
       case "files.inspect":
-        return inspect(p.paths ?? []);
-      case "files.pick":
-        if (p.mode === "folder") return inspect(["C:\\mock\\Pasta de exemplo"]);
-        return { files: SAMPLE_FILES.map((n) => fakeFileInfo(`C:\\mock\\${n}`)), skipped: [] };
+        return inspect(p.paths ?? [], p.purpose);
+      case "files.pick": {
+        if (p.mode === "folder") return inspect(["C:\\mock\\Pasta de exemplo"], p.purpose);
+        let names = SAMPLE_FILES;
+        if (p.purpose === "pdf" || p.filter === "pdf") names = ["contrato.pdf", "relatorio-anual.pdf", "apresentacao.pdf"];
+        else if (p.filter === "images") names = ["logo-empresa.png", "foto-praia.png", "retrato.jpg"];
+        if (p.multiple === false) names = names.slice(0, 1);
+        return { files: names.map((n) => fakeFileInfo(`C:\\mock\\${n}`)), skipped: [] };
+      }
+      case "pdf.info":
+        if (/senha/i.test(baseName(p.path ?? ""))) throw err("pdf_password_required", "password required", { path: p.path });
+        if (!/\.pdf$/i.test(p.path ?? "")) throw err("unsupported_format", "not a pdf", { path: p.path });
+        return fakePdfInfo(p.path);
+      case "pdf.render": {
+        const info = fakePdfInfo(p.path);
+        if (!Number.isInteger(p.page) || p.page < 0 || p.page >= info.pageCount) throw err("invalid_request", "page out of range", { field: "page" });
+        await new Promise((r) => setTimeout(r, (30 + (hash(String(p.page)) % 60)) * speed));
+        return fakeRender(p.path, p.page, p.width, p.quality);
+      }
+      case "image.preview":
+        return fakeImagePreview(p.path, p.maxSize ?? 512);
+      case "pdf.run":
+        return startPdf(p.op, p.output);
       case "output.pickFolder":
         return { path: "C:\\mock\\saida" };
       case "convert.start":

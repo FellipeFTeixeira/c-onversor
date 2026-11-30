@@ -7,6 +7,11 @@ Converte imagens (PNG, JPG, WebP, BMP, GIF, TIFF, ICO), imagens e documentos do 
 e dados/texto (CSV ↔ JSON ↔ XLSX, YAML ↔ JSON, recodificação de texto). Aceita arrastar e soltar,
 lotes, o menu de contexto do Explorer e pastas monitoradas.
 
+**Ferramentas PDF** (também 100% locais): juntar, dividir, remover e extrair páginas, organizar,
+girar, inserir números de página, recortar e **OCR** (gera um PDF pesquisável com o OCR do próprio
+Windows). A aba **Editar PDF** adiciona texto, imagens, desenho à mão livre e formas sobre as páginas;
+segure o mouse parado no fim de um traço e ele vira a forma perfeita (reta, círculo, retângulo…).
+
 ## Download e instalação
 
 > **Baixe aqui:** [**C-onversor-win64.zip**](https://github.com/FellipeFTeixeira/c-onversor/releases/latest/download/C-onversor-win64.zip)

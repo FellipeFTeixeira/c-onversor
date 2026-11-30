@@ -1,5 +1,8 @@
 /* conversor_ipc dispatcher: every command of IPC contract section 3. */
 #include "app.h"
+#include "cv_pdf.h"
+#include "cv_winrt.h"
+#include <wincodec.h>
 #include <process.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -61,6 +64,8 @@ typedef struct {
     int pick_folder;              /* deferred pickers: 1 = folder dialog */
     int pick_output;              /* deferred pickers: 1 = output.pickFolder */
     char *pick_filter, *pick_initial;
+    int pick_multiple;            /* files.pick: multiple selection */
+    int pdf_only;                 /* FilePurpose "pdf" */
 } async_t;
 static void async_free(async_t *a) {
     size_t i;
@@ -107,7 +112,7 @@ static void add_pending(cv_inspect_result *r) {
     LeaveCriticalSection(&g_cs);
 }
 
-void ipc_files_received(const char *source, const char *drop_id, cv_inspect_result *r, const cv_error *err) {
+void ipc_files_received(const char *source, const char *drop_id, int pdf_only, cv_inspect_result *r, const cv_error *err) {
     int ready;
     EnterCriticalSection(&g_cs);
     ready = g_ready;
@@ -116,7 +121,7 @@ void ipc_files_received(const char *source, const char *drop_id, cv_inspect_resu
     {
         yyjson_mut_doc *d = yyjson_mut_doc_new(NULL); yyjson_mut_val *o = cv_inspect_json(d, r);
         yyjson_mut_obj_add_str(d, o, "source", source);
-        if (drop_id) yyjson_mut_obj_add_strcpy(d, o, "dropId", drop_id);
+        if (drop_id) { yyjson_mut_obj_add_strcpy(d, o, "dropId", drop_id); yyjson_mut_obj_add_str(d, o, "purpose", pdf_only ? "pdf" : "convert"); }
         if (err && err->code) yyjson_mut_obj_add_val(d, o, "error", cv_error_json(d, err));
         events_emit_doc("files.received", d, o);
         yyjson_mut_doc_free(d);
@@ -125,21 +130,21 @@ void ipc_files_received(const char *source, const char *drop_id, cv_inspect_resu
 
 static void received_thread(async_t *a) {
     cv_inspect_result r; cv_error e; cv_error_clear(&e);
-    cv_inspect_paths((const char *const *)a->paths, a->npaths, a->recursive, NULL, &r);
+    cv_inspect_paths_purpose((const char *const *)a->paths, a->npaths, a->recursive, a->pdf_only, NULL, &r);
     if (!strcmp(a->source, "drop") && a->npaths == 0) { e.code = CV_E_UNSUPPORTED_FORMAT; strcpy(e.message, "no file paths could be resolved from the drop"); }
-    ipc_files_received(a->source, a->drop_id, &r, e.code ? &e : NULL);
+    ipc_files_received(a->source, a->drop_id, a->pdf_only, &r, e.code ? &e : NULL);
     cv_inspect_result_free(&r);
     async_free(a);
 }
 
-void ipc_received_paths(const char *source, char **paths, size_t n, int recursive) {
+void ipc_received_paths(const char *source, char **paths, size_t n, int recursive, int pdf_only) {
     /* takes a copy; caller keeps ownership of `paths`. For drops, drop id travels in source "drop:<id>". */
     async_t *a = (async_t *)calloc(1, sizeof *a); size_t i; const char *colon = strchr(source, ':');
     a->npaths = n; a->paths = (char **)calloc(n ? n : 1, sizeof(char *));
     for (i = 0; i < n; i++) a->paths[i] = _strdup(paths[i]);
     if (colon) { a->source = (char *)calloc(1, (size_t)(colon - source) + 1); memcpy(a->source, source, (size_t)(colon - source)); a->drop_id = _strdup(colon + 1); }
     else a->source = _strdup(source);
-    a->recursive = recursive;
+    a->recursive = recursive; a->pdf_only = pdf_only;
     run_async(a, received_thread);
 }
 
@@ -158,6 +163,18 @@ static int get_paths(yyjson_val *payload, const char *key, char ***out, size_t *
 }
 static void free_paths(char **p, size_t n) { size_t i; for (i = 0; i < n; i++) free(p[i]); free(p); }
 
+/* payload.purpose: absent/"convert" -> 0, "pdf" -> 1; anything else is invalid_request. */
+static int get_purpose(yyjson_val *payload, int *pdf_only, cv_error *err) {
+    yyjson_val *v = yyjson_obj_get(payload, "purpose"); const char *s;
+    *pdf_only = 0;
+    if (!v || yyjson_is_null(v)) return 1;
+    s = yyjson_get_str(v);
+    if (s && !strcmp(s, "convert")) return 1;
+    if (s && !strcmp(s, "pdf")) { *pdf_only = 1; return 1; }
+    bad_field(err, "purpose", "purpose must be convert or pdf");
+    return 0;
+}
+
 static void respond_inspect(const char *id, cv_inspect_result *r) {
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     reply_doc(id, 0, d, cv_inspect_json(d, r));
@@ -167,7 +184,8 @@ static void cmd_inspect(async_t *a) {
     cv_error e; char **paths = NULL; size_t n = 0; cv_inspect_result r; yyjson_val *rv = yyjson_obj_get(a->payload, "recursive"); int rec = 1;
     if (rv) { if (!yyjson_is_bool(rv)) { bad_field(&e, "recursive", "must be a boolean"); reply_err(a->id, &e); async_free(a); return; } rec = yyjson_get_bool(rv); }
     if (!get_paths(a->payload, "paths", &paths, &n, &e)) { reply_err(a->id, &e); async_free(a); return; }
-    cv_inspect_paths((const char *const *)paths, n, rec, NULL, &r);
+    if (!get_purpose(a->payload, &a->pdf_only, &e)) { reply_err(a->id, &e); free_paths(paths, n); async_free(a); return; }
+    cv_inspect_paths_purpose((const char *const *)paths, n, rec, a->pdf_only, NULL, &r);
     respond_inspect(a->id, &r);
     cv_inspect_result_free(&r); free_paths(paths, n);
     async_free(a);
@@ -175,16 +193,24 @@ static void cmd_inspect(async_t *a) {
 
 static void cmd_pick_expand(async_t *a) {
     cv_inspect_result r;
-    cv_inspect_paths((const char *const *)a->paths, a->npaths, a->recursive, NULL, &r);
+    cv_inspect_paths_purpose((const char *const *)a->paths, a->npaths, a->recursive, a->pdf_only, NULL, &r);
     respond_inspect(a->id, &r);
     cv_inspect_result_free(&r);
     async_free(a);
 }
 
+/* cv_capabilities_json + the Windows OCR capabilities (from the bridge). */
+static yyjson_mut_val *caps_with_ocr(yyjson_mut_doc *d, const char *lo) {
+    yyjson_mut_val *c = cv_capabilities_json(d, lo, shell_menu_registered());
+    yyjson_mut_obj_remove_str(c, "ocr");
+    yyjson_mut_obj_add_val(d, c, "ocr", cv_winrt_ocr_caps_json(d));
+    return c;
+}
+
 static void cmd_caps(async_t *a) {
     char lo[1100]; yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     settings_get_lo_path(lo, sizeof lo);
-    reply_doc(a->id, 0, d, cv_capabilities_json(d, lo[0] ? lo : NULL, shell_menu_registered()));
+    reply_doc(a->id, 0, d, caps_with_ocr(d, lo[0] ? lo : NULL));
     async_free(a);
 }
 
@@ -196,7 +222,7 @@ static void cmd_ready(async_t *a) {
     yyjson_mut_obj_add_int(d, o, "protocol", 1);
     yyjson_mut_obj_add_str(d, o, "version", CV_APP_VERSION);
     yyjson_mut_obj_add_bool(d, o, "devMode", g_dev != 0);
-    yyjson_mut_obj_add_val(d, o, "capabilities", cv_capabilities_json(d, lo[0] ? lo : NULL, shell_menu_registered()));
+    yyjson_mut_obj_add_val(d, o, "capabilities", caps_with_ocr(d, lo[0] ? lo : NULL));
     yyjson_mut_obj_add_val(d, o, "settings", settings_to_json(d, &s));
     settings_free(&s);
     EnterCriticalSection(&g_cs);
@@ -285,6 +311,173 @@ static void cmd_convert_start(async_t *a) {
     async_free(a);
 }
 
+/* ------------------------------------------------------------- PDF commands */
+static int get_str(async_t *a, const char *key, const char **out, cv_error *e) {
+    yyjson_val *v = yyjson_obj_get(a->payload, key);
+    if (!v || !yyjson_is_str(v) || !*yyjson_get_str(v)) { bad_field(e, key, "must be a non-empty string"); return 0; }
+    *out = yyjson_get_str(v);
+    return 1;
+}
+/* Integer field in [lo, hi]; absent -> `def` when def_ok. */
+static int get_int(async_t *a, const char *key, int lo, int hi, int def_ok, int def, int *out, cv_error *e) {
+    yyjson_val *v = yyjson_obj_get(a->payload, key);
+    if (!v || yyjson_is_null(v)) { if (def_ok) { *out = def; return 1; } bad_field(e, key, "is required"); return 0; }
+    if (!yyjson_is_int(v) || yyjson_get_sint(v) < lo || yyjson_get_sint(v) > hi) {
+        char m[64]; _snprintf(m, sizeof m - 1, "must be an integer between %d and %d", lo, hi); m[sizeof m - 1] = 0;
+        bad_field(e, key, m); return 0;
+    }
+    *out = (int)yyjson_get_sint(v);
+    return 1;
+}
+
+static void cmd_pdf_info(async_t *a) {
+    cv_error e; const char *path; cv_pdf_info info; uint64_t size = 0; cv_error_clear(&e);
+    memset(&info, 0, sizeof info);
+    if (!get_str(a, "path", &path, &e)) { reply_err(a->id, &e); async_free(a); return; }
+    if (cv_file_size(path, &size, &e) != CV_OK || cv_pdf_get_info(path, &info, &e) != CV_OK) { reply_err(a->id, &e); async_free(a); return; }
+    {
+        yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+        reply_doc(a->id, 0, d, cv_pdf_info_json(d, path, size, &info));
+    }
+    cv_pdf_info_free(&info);
+    async_free(a);
+}
+
+static void cmd_pdf_render(async_t *a) {
+    cv_error e; const char *path; int page, width, quality; char *url = NULL; int w = 0, h = 0; cv_error_clear(&e);
+    if (!get_str(a, "path", &path, &e) || !get_int(a, "page", 0, 1000000, 0, 0, &page, &e) ||
+        !get_int(a, "width", 16, 4096, 0, 0, &width, &e) || !get_int(a, "quality", 1, 100, 1, 85, &quality, &e)) { reply_err(a->id, &e); async_free(a); return; }
+    if (cv_winrt_render_data_url(path, page, width, quality, &url, &w, &h, &e) != CV_OK) { reply_err(a->id, &e); async_free(a); return; }
+    {
+        yyjson_mut_doc *d = yyjson_mut_doc_new(NULL); yyjson_mut_val *o = yyjson_mut_obj(d);
+        yyjson_mut_obj_add_str(d, o, "dataUrl", url);      /* not copied: freed after the reply is serialised */
+        yyjson_mut_obj_add_int(d, o, "width", w);
+        yyjson_mut_obj_add_int(d, o, "height", h);
+        reply_doc(a->id, 0, d, o);
+    }
+    free(url);
+    async_free(a);
+}
+
+/* BGRA (straight alpha) -> PNG bytes through WIC. */
+static cv_code encode_png_mem(const cv_bitmap *b, uint8_t **out, size_t *n, cv_error *err) {
+    IWICImagingFactory *fac = NULL; IWICBitmapEncoder *enc = NULL; IWICBitmapFrameEncode *fr = NULL; IPropertyBag2 *pb = NULL;
+    IStream *st = NULL; HRESULT hr, ci; cv_code rc = CV_OK; WICPixelFormatGUID pf = GUID_WICPixelFormat32bppBGRA; HGLOBAL hg = NULL;
+    *out = NULL; *n = 0;
+    ci = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    hr = CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&fac);
+    if (SUCCEEDED(hr)) hr = CreateStreamOnHGlobal(NULL, FALSE, &st);   /* FALSE: we free the HGLOBAL ourselves */
+    if (SUCCEEDED(hr)) hr = IWICImagingFactory_CreateEncoder(fac, &GUID_ContainerFormatPng, NULL, &enc);
+    if (SUCCEEDED(hr)) hr = IWICBitmapEncoder_Initialize(enc, st, WICBitmapEncoderNoCache);
+    if (SUCCEEDED(hr)) hr = IWICBitmapEncoder_CreateNewFrame(enc, &fr, &pb);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_Initialize(fr, pb);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_SetSize(fr, b->w, b->h);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_SetPixelFormat(fr, &pf);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_WritePixels(fr, b->h, b->w * 4, (UINT)((size_t)b->w * b->h * 4), b->bgra);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_Commit(fr);
+    if (SUCCEEDED(hr)) hr = IWICBitmapEncoder_Commit(enc);
+    if (SUCCEEDED(hr)) hr = GetHGlobalFromStream(st, &hg);
+    if (SUCCEEDED(hr)) {
+        STATSTG ss; memset(&ss, 0, sizeof ss);
+        hr = IStream_Stat(st, &ss, STATFLAG_NONAME);
+        if (SUCCEEDED(hr)) {
+            void *src = GlobalLock(hg);
+            *n = (size_t)ss.cbSize.QuadPart;
+            *out = src ? (uint8_t *)malloc(*n ? *n : 1) : NULL;
+            if (*out) memcpy(*out, src, *n);
+            if (src) GlobalUnlock(hg);
+            if (!*out) { *n = 0; rc = cv_fail(err, CV_E_INTERNAL, "out of memory"); }
+        }
+    }
+    if (FAILED(hr)) { rc = cv_fail(err, CV_E_ENCODE_FAILED, "PNG encoding failed (0x%08lX)", (unsigned long)hr); err->hresult = (long)hr; }
+    if (fr) IWICBitmapFrameEncode_Release(fr);
+    if (pb) IPropertyBag2_Release(pb);
+    if (enc) IWICBitmapEncoder_Release(enc);
+    if (st) IStream_Release(st);
+    if (hg) GlobalFree(hg);
+    if (fac) IWICImagingFactory_Release(fac);
+    if (SUCCEEDED(ci)) CoUninitialize();
+    return rc;
+}
+
+static char *base64_data_url(const char *prefix, const uint8_t *in, size_t n) {
+    static const char t[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t pl = strlen(prefix), i, o; char *s = (char *)malloc(pl + (n + 2) / 3 * 4 + 1);
+    if (!s) return NULL;
+    memcpy(s, prefix, pl); o = pl;
+    for (i = 0; i + 2 < n; i += 3) {
+        unsigned v = ((unsigned)in[i] << 16) | ((unsigned)in[i + 1] << 8) | in[i + 2];
+        s[o++] = t[v >> 18]; s[o++] = t[(v >> 12) & 63]; s[o++] = t[(v >> 6) & 63]; s[o++] = t[v & 63];
+    }
+    if (i + 1 == n) { unsigned v = (unsigned)in[i] << 16; s[o++] = t[v >> 18]; s[o++] = t[(v >> 12) & 63]; s[o++] = '='; s[o++] = '='; }
+    else if (i + 2 == n) { unsigned v = ((unsigned)in[i] << 16) | ((unsigned)in[i + 1] << 8); s[o++] = t[v >> 18]; s[o++] = t[(v >> 12) & 63]; s[o++] = t[(v >> 6) & 63]; s[o++] = '='; }
+    s[o] = 0;
+    return s;
+}
+
+static void cmd_image_preview(async_t *a) {
+    cv_error e; const char *path; int maxsize; cv_options o; cv_bitmap bm; uint32_t pw = 0, ph = 0; int orient = 1; double dpi = 96;
+    uint8_t *png = NULL; size_t npng = 0; char *url; int ow, oh;
+    cv_error_clear(&e);
+    if (!get_str(a, "path", &path, &e) || !get_int(a, "maxSize", 16, 2048, 0, 0, &maxsize, &e)) { reply_err(a->id, &e); async_free(a); return; }
+    cv_options_defaults(&o);
+    /* original oriented size from the header (cheap), then decode already scaled down */
+    if (cv_image_probe(path, &pw, &ph, &orient, &dpi, &e) != CV_OK) pw = ph = 0;
+    cv_error_clear(&e);
+    o.image.resize.mode = 1; o.image.resize.width = maxsize; o.image.resize.height = maxsize; o.image.resize.allow_upscale = 0;
+    if (cv_image_load(path, &o.image, 1, &bm, NULL, &e) != CV_OK) { reply_err(a->id, &e); async_free(a); return; }
+    if (pw && ph) { if (orient >= 5 && orient <= 8) { ow = (int)ph; oh = (int)pw; } else { ow = (int)pw; oh = (int)ph; } }
+    else { ow = (int)bm.w; oh = (int)bm.h; }
+    if (encode_png_mem(&bm, &png, &npng, &e) != CV_OK) { cv_bitmap_free(&bm); reply_err(a->id, &e); async_free(a); return; }
+    cv_bitmap_free(&bm);
+    url = base64_data_url("data:image/png;base64,", png, npng);
+    free(png);
+    if (!url) { reply_code(a->id, CV_E_INTERNAL, "out of memory"); async_free(a); return; }
+    {
+        yyjson_mut_doc *d = yyjson_mut_doc_new(NULL); yyjson_mut_val *r = yyjson_mut_obj(d);
+        yyjson_mut_obj_add_str(d, r, "dataUrl", url);
+        yyjson_mut_obj_add_int(d, r, "width", ow);
+        yyjson_mut_obj_add_int(d, r, "height", oh);
+        reply_doc(a->id, 0, d, r);
+    }
+    free(url);
+    async_free(a);
+}
+
+static cv_code parse_outspec(yyjson_val *o, cv_outspec *out, cv_error *err);
+
+static void cmd_pdf_run(async_t *a) {
+    cv_error e; yyjson_val *opv = yyjson_obj_get(a->payload, "op"); cv_pdf_op *op = NULL; cv_outspec out;
+    const char *const *ins = NULL; int n, i; cv_error_clear(&e);
+    if (!opv || !yyjson_is_obj(opv)) { bad_field(&e, "op", "op is required"); reply_err(a->id, &e); async_free(a); return; }
+    if (cv_pdf_op_from_json(opv, &op, &e) != CV_OK) { reply_err(a->id, &e); async_free(a); return; }
+    n = cv_pdf_op_inputs(op, &ins);
+    for (i = 0; i < n; i++) {
+        wchar_t *w = cv_wpath(ins[i]); DWORD attr = w ? GetFileAttributesW(w) : INVALID_FILE_ATTRIBUTES; DWORD le = GetLastError(); char fld[48];
+        free(w);
+        if (n > 1) _snprintf(fld, sizeof fld - 1, "op.inputs[%d]", i); else _snprintf(fld, sizeof fld - 1, "op.input");
+        fld[sizeof fld - 1] = 0;
+        if (attr == INVALID_FILE_ATTRIBUTES) {
+            cv_fail_win32(&e, le == ERROR_ACCESS_DENIED ? CV_E_ACCESS_DENIED : CV_E_NOT_FOUND, le, ins[i], "input file not found");
+            strncpy(e.field, fld, sizeof e.field - 1);
+            cv_pdf_op_free(op); reply_err(a->id, &e); async_free(a); return;
+        }
+        if (attr & FILE_ATTRIBUTE_DIRECTORY) {
+            cv_fail(&e, CV_E_INVALID_REQUEST, "input is not a regular file"); strncpy(e.path, ins[i], sizeof e.path - 1); strncpy(e.field, fld, sizeof e.field - 1);
+            cv_pdf_op_free(op); reply_err(a->id, &e); async_free(a); return;
+        }
+    }
+    if (parse_outspec(yyjson_obj_get(a->payload, "output"), &out, &e) != CV_OK) { cv_pdf_op_free(op); reply_err(a->id, &e); async_free(a); return; }
+    {
+        char batch[16], job[16]; yyjson_mut_doc *d = yyjson_mut_doc_new(NULL); yyjson_mut_val *o = yyjson_mut_obj(d);
+        jobs_submit_pdf(op, &out, batch, job);          /* takes ownership of op */
+        yyjson_mut_obj_add_strcpy(d, o, "batchId", batch);
+        yyjson_mut_obj_add_strcpy(d, o, "jobId", job);
+        reply_doc(a->id, 0, d, o);
+    }
+    async_free(a);
+}
+
 static void cmd_settings_set(async_t *a) {
     cv_error e; settings_t norm; yyjson_val *sv = yyjson_obj_get(a->payload, "settings");
     cv_error_clear(&e);
@@ -339,14 +532,14 @@ static void pick_on_ui(webview_t w, void *arg) {
     HWND owner = (HWND)webview_get_window(w);
     if (a->pick_output) {
         yyjson_mut_doc *d = yyjson_mut_doc_new(NULL); yyjson_mut_val *o = yyjson_mut_obj(d);
-        picker_open(owner, 1, "all", a->pick_initial, L"Selecionar pasta de saída", &paths, &n);
+        picker_open(owner, 1, 0, "all", a->pick_initial, L"Selecionar pasta de saída", &paths, &n);
         if (n > 0) yyjson_mut_obj_add_strcpy(d, o, "path", paths[0]); else yyjson_mut_obj_add_null(d, o, "path");
         picker_free(paths, n);
         reply_doc(a->id, 0, d, o);
         async_free(a);
         return;
     }
-    picker_open(owner, a->pick_folder, a->pick_filter, NULL, a->pick_folder ? L"Selecionar pasta" : L"Selecionar arquivos", &paths, &n);
+    picker_open(owner, a->pick_folder, a->pick_multiple, a->pick_filter, NULL, a->pick_folder ? L"Selecionar pasta" : (a->pick_multiple ? L"Selecionar arquivos" : L"Selecionar arquivo"), &paths, &n);
     a->paths = paths; a->npaths = n;
     run_async(a, cmd_pick_expand);
 }
@@ -379,13 +572,20 @@ void ipc_on_call(const char *id, const char *req, void *arg) {
         run_async(a, cmd_ready);
     } else if (!strcmp(cmd, "app.getCapabilities")) run_async(a, cmd_caps);
     else if (!strcmp(cmd, "files.inspect")) run_async(a, cmd_inspect);
+    else if (!strcmp(cmd, "pdf.info")) run_async(a, cmd_pdf_info);
+    else if (!strcmp(cmd, "pdf.render")) run_async(a, cmd_pdf_render);
+    else if (!strcmp(cmd, "image.preview")) run_async(a, cmd_image_preview);
+    else if (!strcmp(cmd, "pdf.run")) run_async(a, cmd_pdf_run);
     else if (!strcmp(cmd, "files.pick")) {
         yyjson_val *m = yyjson_obj_get(a->payload, "mode"), *f = yyjson_obj_get(a->payload, "filter"), *rv = yyjson_obj_get(a->payload, "recursive");
         const char *ms = m ? yyjson_get_str(m) : NULL, *fs = f ? yyjson_get_str(f) : "all"; int folder, rec = 1;
         if (!ms || (strcmp(ms, "files") && strcmp(ms, "folder"))) { bad_field(&e, "mode", "mode must be files or folder"); reply_err(id, &e); ASYNC_DONE(); return; }
-        if (!fs || (strcmp(fs, "all") && strcmp(fs, "images") && strcmp(fs, "documents") && strcmp(fs, "data") && strcmp(fs, "text"))) { bad_field(&e, "filter", "invalid filter"); reply_err(id, &e); ASYNC_DONE(); return; }
+        if (!fs || (strcmp(fs, "all") && strcmp(fs, "images") && strcmp(fs, "documents") && strcmp(fs, "data") && strcmp(fs, "text") && strcmp(fs, "pdf"))) { bad_field(&e, "filter", "invalid filter"); reply_err(id, &e); ASYNC_DONE(); return; }
         if (rv) { if (!yyjson_is_bool(rv)) { bad_field(&e, "recursive", "must be a boolean"); reply_err(id, &e); ASYNC_DONE(); return; } rec = yyjson_get_bool(rv); }
         folder = !strcmp(ms, "folder");
+        { yyjson_val *mu = yyjson_obj_get(a->payload, "multiple"); a->pick_multiple = 1;
+          if (mu && !yyjson_is_null(mu)) { if (!yyjson_is_bool(mu)) { bad_field(&e, "multiple", "must be a boolean"); reply_err(id, &e); ASYNC_DONE(); return; } a->pick_multiple = yyjson_get_bool(mu); } }
+        if (!get_purpose(a->payload, &a->pdf_only, &e)) { reply_err(id, &e); ASYNC_DONE(); return; }
         a->pick_folder = folder; a->pick_filter = _strdup(fs); a->recursive = rec;
         webview_dispatch(g_w, pick_on_ui, a);
     } else if (!strcmp(cmd, "output.pickFolder")) {
