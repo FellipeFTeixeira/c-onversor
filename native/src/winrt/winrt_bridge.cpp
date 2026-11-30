@@ -316,13 +316,8 @@ std::vector<uint8_t> read_all(wss::IRandomAccessStream const &s) {
     return out;
 }
 
-// Renders the page into an in-memory stream with the given encoder. Output size is read by the caller.
-wss::InMemoryRandomAccessStream render_to_stream(char const *path, int page, int width_px, winrt::guid const &encoder) {
-    if (page < 0) raise(CV_E_INVALID_REQUEST, "page out of range", "page");
-    if (width_px < 16 || width_px > kMaxRenderWidth) raise(CV_E_INVALID_REQUEST, "width must be between 16 and 10000", "width");
-    wdp::PdfDocument doc = open_document(path);
-    if ((uint32_t)page >= doc.PageCount()) raise(CV_E_INVALID_REQUEST, "page out of range", "page");
-    wdp::PdfPage pg = doc.GetPage((uint32_t)page);
+// One RenderToStreamAsync call: the page as displayed, `width_px` wide (before any DPI scaling), white background.
+wss::InMemoryRandomAccessStream render_once(wdp::PdfPage const &pg, int width_px, winrt::guid const &encoder) {
     wf::Size sz = pg.Size();
     if (!(sz.Width > 0.f) || !(sz.Height > 0.f)) raise(CV_E_DECODE_FAILED, "page has no visible area");
     double ratio = (double)sz.Height / (double)sz.Width;
@@ -337,6 +332,45 @@ wss::InMemoryRandomAccessStream render_to_stream(char const *path, int page, int
     wss::InMemoryRandomAccessStream ms;
     pg.RenderToStreamAsync(ms, opt).get();
     return ms;
+}
+
+// In a DPI-aware process Windows.Data.Pdf multiplies the destination size by the display scale (125 % ->
+// a 300 px request came back 375 px wide). The factor is learned from the first render and compensated, so
+// the caller always gets the width it asked for (+-1 px) and the page's displayed aspect ratio.
+double initial_render_scale() {
+    // First guess (corrected by measurement below): the system DPI scale when the process is DPI aware.
+    if (GetAwarenessFromDpiAwarenessContext(GetThreadDpiAwarenessContext()) == DPI_AWARENESS_UNAWARE) return 1.0;
+    UINT dpi = GetDpiForSystem();
+    return dpi >= 96 ? (double)dpi / 96.0 : 1.0;
+}
+std::atomic<double> g_render_scale{initial_render_scale()};
+
+uint32_t stream_pixel_width(wss::InMemoryRandomAccessStream const &ms) {
+    ms.Seek(0);
+    wgi::BitmapDecoder dec = wgi::BitmapDecoder::CreateAsync(ms).get();
+    uint32_t w = dec.PixelWidth();
+    ms.Seek(0);
+    return w;
+}
+
+// Renders the page into an in-memory stream with the given encoder (PNG or BMP).
+wss::InMemoryRandomAccessStream render_to_stream(char const *path, int page, int width_px, winrt::guid const &encoder) {
+    if (page < 0) raise(CV_E_INVALID_REQUEST, "page out of range", "page");
+    if (width_px < 16 || width_px > kMaxRenderWidth) raise(CV_E_INVALID_REQUEST, "width must be between 16 and 10000", "width");
+    wdp::PdfDocument doc = open_document(path);
+    if ((uint32_t)page >= doc.PageCount()) raise(CV_E_INVALID_REQUEST, "page out of range", "page");
+    wdp::PdfPage pg = doc.GetPage((uint32_t)page);
+    for (int attempt = 0;; attempt++) {
+        double k = g_render_scale.load();
+        int tw = (int)((double)width_px / k + 0.5);
+        if (tw < 1) tw = 1;
+        wss::InMemoryRandomAccessStream ms = render_once(pg, tw, encoder);
+        int aw = (int)stream_pixel_width(ms);
+        int diff = aw > width_px ? aw - width_px : width_px - aw;
+        if (diff == 0 || (attempt >= 1 && diff <= 1) || (attempt >= 2 && diff <= 2)) return ms;
+        if (attempt >= 2) raise(CV_E_INTERNAL, "rendered width does not match the request");
+        g_render_scale.store((double)aw / (double)tw);
+    }
 }
 
 struct Bgra {
