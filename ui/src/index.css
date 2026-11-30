@@ -45,3 +45,14 @@ body {
   .indeterminate-bar { animation: none; transform: translateX(100%); }
   * { scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
 }
+
+/* QuickShape snap: the recognised shape "pops" into place. */
+@keyframes snap-pop {
+  0% { transform: scale(0.94); opacity: 0.55; }
+  60% { transform: scale(1.04); opacity: 1; }
+  100% { transform: scale(1); }
+}
+.snap-pop { transform-box: fill-box; transform-origin: center; animation: snap-pop 240ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .snap-pop { animation: none; }
+}

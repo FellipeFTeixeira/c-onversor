@@ -3,7 +3,7 @@ import {
   type ReactNode,
 } from "react";
 import type {
-  Capabilities, ConvertOptions, FileInfo, IpcError, OutputSpec, Settings, SkippedPath, TargetFormat,
+  Capabilities, ConvertOptions, FileInfo, FilePurpose, IpcError, JobUpdate, OutputSpec, Settings, SkippedPath, TargetFormat,
   WatchRuleStatus, Events,
 } from "@/ipc/contract";
 import { PROTOCOL_VERSION } from "@/ipc/contract";
@@ -18,6 +18,15 @@ import { buildJobSpecs } from "./specs";
 export type ToastKind = "info" | "success" | "warn" | "error";
 export interface Toast { id: number; kind: ToastKind; text: string }
 export type WatchLogEntry = { id: number; at: number } & Events["watch.event"];
+
+export interface ConfirmRequest {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  cancelLabel?: string;
+  danger?: boolean;
+}
+type PdfDropCb = (files: FileInfo[], skipped: SkippedPath[]) => void;
 
 export interface AppInfo { version: string; devMode: boolean; native: boolean }
 
@@ -51,6 +60,19 @@ interface Ctx {
   refreshWatchStatus: () => Promise<void>;
   /** Shows a tab when files arrive from outside (Explorer menu). */
   onExternalFiles: (cb: () => void) => void;
+  /** PDF-tool jobs (jobs carrying `tool`), by id. They never enter the converter queue. */
+  pdfJobs: Record<string, JobUpdate>;
+  /** What a drop on the current tab accepts; Shell sets it from the active tab. */
+  dropPurpose: FilePurpose;
+  setDropPurpose: (p: FilePurpose) => void;
+  /** The PDF screen on display registers here to receive PDFs dropped with purpose "pdf". */
+  registerPdfDrop: (cb: PdfDropCb) => () => void;
+  /** In-app confirmation dialog (resolves true when confirmed). */
+  confirm: (req: ConfirmRequest) => Promise<boolean>;
+  confirmReq: (ConfirmRequest & { resolve: (v: boolean) => void }) | null;
+  /** The editor reports unsaved edits so the shell can ask before leaving. */
+  editorDirty: boolean;
+  setEditorDirty: (v: boolean) => void;
 }
 
 const AppContext = createContext<Ctx | null>(null);
@@ -86,6 +108,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [watchStatus, setWatchStatus] = useState<Record<string, WatchRuleStatus>>({});
   const [watchLog, setWatchLog] = useState<WatchLogEntry[]>([]);
+  const [pdfJobs, setPdfJobs] = useState<Record<string, JobUpdate>>({});
+  const [dropPurpose, setDropPurposeState] = useState<FilePurpose>("convert");
+  const [confirmReq, setConfirmReq] = useState<Ctx["confirmReq"]>(null);
+  const [editorDirty, setEditorDirty] = useState(false);
 
   const queueRef = useRef(queue);
   queueRef.current = queue;
@@ -96,6 +122,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const combineRef = useRef({ combinePdf, combinedName });
   combineRef.current = { combinePdf, combinedName };
   const externalCb = useRef<(() => void) | null>(null);
+  const dropPurposeRef = useRef<FilePurpose>("convert");
+  const pdfDropCb = useRef<PdfDropCb | null>(null);
+  const pdfDropIds = useRef(new Set<string>());
   const pendingDrops = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   const dismissToast = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
@@ -107,7 +136,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const dispatch = useCallback((a: QueueAction) => dispatchQueue(a), []);
 
-  const addFiles = useCallback((files: FileInfo[], skipped: SkippedPath[] = []) => {
+  const addFiles = useCallback((all: FileInfo[], skipped: SkippedPath[] = []) => {
+    // PDFs are handled by the PDF tabs, not by the converter queue.
+    const files = all.filter((f) => f.kind !== "pdf");
+    if (files.length !== all.length) {
+      toast("info", "Os PDFs têm abas próprias: use \"Ferramentas PDF\" ou \"Editar PDF\".");
+      if (!files.length && !skipped.length) return;
+    }
     if (files.length) dispatchQueue({ type: "files.add", files });
     if (skipped.length) {
       const first = skipped[0];
@@ -155,13 +190,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
       await initIpc(); // installs __conversor_emit before the first app.ready
       if (disposed) return;
 
-      offs.push(on("job.update", (u) => enqueue({ type: "job.update", update: u })));
+      offs.push(on("job.update", (u) => {
+        if (u.tool) {
+          setPdfJobs((prev) => {
+            const old = prev[u.jobId];
+            if (old && ["done", "failed", "cancelled", "skipped"].includes(old.state)) return prev;
+            return { ...prev, [u.jobId]: u };
+          });
+          return;
+        }
+        enqueue({ type: "job.update", update: u });
+      }));
       offs.push(on("batch.done", (s) => enqueue({ type: "batch.done", summary: s })));
       offs.push(on("settings.changed", (s) => setSettings(s)));
       offs.push(on("files.received", (ev) => {
         if (ev.dropId) {
           const t = pendingDrops.current.get(ev.dropId);
           if (t) { clearTimeout(t); pendingDrops.current.delete(ev.dropId); }
+        }
+        if (ev.purpose === "pdf" || (ev.dropId && pdfDropIds.current.has(ev.dropId))) {
+          if (ev.dropId) pdfDropIds.current.delete(ev.dropId);
+          if (ev.error || ev.files.length === 0) {
+            toast("warn", ev.error ? errorText(ev.error) : "Nenhum PDF encontrado entre os arquivos soltos.");
+            return;
+          }
+          if (ev.skipped.length) toast("warn", `${ev.skipped.length} item(ns) ignorado(s): só PDFs são aceitos aqui.`);
+          pdfDropCb.current?.(ev.files, ev.skipped);
+          return;
         }
         if (ev.error || ev.files.length === 0) {
           toast("warn", ev.error ? `${errorText(ev.error)} ${FALLBACK_MSG}` : FALLBACK_MSG);
@@ -189,7 +244,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setSettings(r.settings);
         setOptions(structuredClone(r.settings.defaults) as ConvertOptions);
         if (r.pendingFiles.length) dispatchQueue({ type: "files.add", files: r.pendingFiles });
-        if (r.activeJobs.length) dispatchQueue({ type: "jobs.restore", jobs: r.activeJobs });
+        if (r.activeJobs.length) {
+          dispatchQueue({ type: "jobs.restore", jobs: r.activeJobs });
+          const tools = r.activeJobs.filter((j) => j.tool);
+          if (tools.length) setPdfJobs((prev) => ({ ...prev, ...Object.fromEntries(tools.map((j) => [j.jobId, j])) }));
+        }
         setPhase("ready");
         void refreshWatch();
       } catch (e) {
@@ -231,10 +290,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setDragging(false);
       const dt = e.dataTransfer;
       if (!dt || dt.files.length === 0) return;
+      const purpose = dropPurposeRef.current;
       if (isNative()) {
         if (!canPostDrop()) { toast("warn", FALLBACK_MSG); return; }
-        const dropId = postDrop(dt.files, true);
+        const dropId = postDrop(dt.files, true, purpose);
         if (!dropId) { toast("warn", FALLBACK_MSG); return; }
+        if (purpose === "pdf") pdfDropIds.current.add(dropId);
         pendingDrops.current.set(dropId, setTimeout(() => {
           pendingDrops.current.delete(dropId);
           toast("warn", FALLBACK_MSG);
@@ -242,8 +303,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       } else {
         // Browser (mock) mode: browsers hide real paths, so fabricate C:\mock\<name>.
         const paths = Array.from(dt.files).map((f) => `C:\\mock\\${f.name}`);
-        invoke("files.inspect", { paths, recursive: true })
-          .then((r) => addFiles(r.files, r.skipped))
+        invoke("files.inspect", { paths, recursive: true, ...(purpose === "pdf" ? { purpose } : {}) })
+          .then((r) => {
+            if (purpose !== "pdf") return addFiles(r.files, r.skipped);
+            if (!r.files.length) return toast("warn", "Nenhum PDF encontrado entre os arquivos soltos.");
+            if (r.skipped.length) toast("warn", `${r.skipped.length} item(ns) ignorado(s): só PDFs são aceitos aqui.`);
+            pdfDropCb.current?.(r.files, r.skipped);
+          })
           .catch((err) => toast("error", errorText(toIpcError(err))));
       }
     };
@@ -364,14 +430,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const onExternalFiles = useCallback((cb: () => void) => { externalCb.current = cb; }, []);
 
+  const setDropPurpose = useCallback((p: FilePurpose) => { dropPurposeRef.current = p; setDropPurposeState(p); }, []);
+  const registerPdfDrop = useCallback((cb: PdfDropCb) => {
+    pdfDropCb.current = cb;
+    return () => { if (pdfDropCb.current === cb) pdfDropCb.current = null; };
+  }, []);
+  const confirm = useCallback((req: ConfirmRequest) => new Promise<boolean>((resolve) => {
+    setConfirmReq({ ...req, resolve: (v) => { setConfirmReq(null); resolve(v); } });
+  }), []);
+
   const value = useMemo<Ctx>(() => ({
     phase, fatal, info, capabilities, settings, queue, options, setOptions, combinePdf, setCombinePdf,
     combinedName, setCombinedName, dragging, toasts, toast, dismissToast, watchStatus, watchLog, dispatch,
     addFiles, pick, convert, cancel, updateSettings, refreshCapabilities, setContextMenu, refreshWatchStatus,
-    onExternalFiles,
+    onExternalFiles, pdfJobs, dropPurpose, setDropPurpose, registerPdfDrop, confirm, confirmReq, editorDirty, setEditorDirty,
   }), [phase, fatal, info, capabilities, settings, queue, options, combinePdf, combinedName, dragging, toasts,
     toast, dismissToast, watchStatus, watchLog, dispatch, addFiles, pick, convert, cancel, updateSettings,
-    refreshCapabilities, setContextMenu, refreshWatchStatus, onExternalFiles]);
+    refreshCapabilities, setContextMenu, refreshWatchStatus, onExternalFiles, pdfJobs, dropPurpose, setDropPurpose,
+    registerPdfDrop, confirm, confirmReq, editorDirty]);
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }

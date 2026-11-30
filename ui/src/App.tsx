@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import HalftoneFlow from "@/components/ui/halftone-flow";
 import ASCIIText from "@/components/ui/ASCIIText";
-import { DropOverlay, FatalScreen, Toasts } from "@/components/Overlays";
+import { ConfirmDialog, DropOverlay, FatalScreen, Toasts } from "@/components/Overlays";
 import { TitleBar } from "@/components/TitleBar";
 import { AppProvider, useApp } from "@/state/AppProvider";
 import { animationEnabled, useDocumentHidden, useReducedMotion } from "@/state/ui";
 import Converter from "@/screens/Converter";
 import Watch from "@/screens/Watch";
+import PdfTools from "@/screens/PdfTools";
+import PdfEditor from "@/screens/PdfEditor";
 import SettingsScreen from "@/screens/SettingsScreen";
 import { cn } from "@/lib/utils";
 
@@ -28,20 +30,41 @@ const SCRIM_STYLE: CSSProperties = {
 
 const TABS = [
   { id: "converter", label: "Converter" },
+  { id: "pdf", label: "Ferramentas PDF" },
+  { id: "edit", label: "Editar PDF" },
   { id: "watch", label: "Pasta monitorada" },
   { id: "settings", label: "Configurações" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
 function Shell() {
-  const { phase, fatal, settings, info, onExternalFiles } = useApp();
-  const [tab, setTab] = useState<TabId>("converter");
+  const { phase, fatal, settings, info, onExternalFiles, setDropPurpose, editorDirty, confirm } = useApp();
+  const [tab, setTabRaw] = useState<TabId>("converter");
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const dirtyRef = useRef(editorDirty);
+  dirtyRef.current = editorDirty;
+  // Leaving the editor with unsaved edits asks first.
+  const setTab = useCallback(async (next: TabId) => {
+    if (next === tabRef.current) return;
+    if (tabRef.current === "edit" && dirtyRef.current) {
+      const ok = await confirm({
+        title: "Descartar alterações?", message: "Há edições não salvas no Editar PDF. Sair desta aba vai descartá-las.",
+        confirmLabel: "Descartar e sair", cancelLabel: "Continuar editando", danger: true,
+      });
+      if (!ok) return;
+    }
+    setTabRaw(next);
+  }, [confirm]);
+  // A drop goes to the active tab: PDF tabs accept only PDFs.
+  useEffect(() => { setDropPurpose(tab === "pdf" || tab === "edit" ? "pdf" : "convert"); }, [tab, setDropPurpose]);
   const reduced = useReducedMotion();
   const hidden = useDocumentHidden();
   const animate = animationEnabled(settings) && !reduced && !hidden;
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
-  useEffect(() => onExternalFiles(() => setTab("converter")), [onExternalFiles]);
+  useEffect(() => onExternalFiles(() => void setTab("converter")), [onExternalFiles, setTab]);
+  const wide = tab === "pdf" || tab === "edit";
 
   const onTabKey = (e: KeyboardEvent, i: number) => {
     let n = i;
@@ -51,7 +74,7 @@ function Shell() {
     else if (e.key === "End") n = TABS.length - 1;
     else return;
     e.preventDefault();
-    setTab(TABS[n].id);
+    void setTab(TABS[n].id);
     tabRefs.current[TABS[n].id]?.focus();
   };
 
@@ -90,13 +113,13 @@ function Shell() {
         </header>
 
         {phase === "ready" && (
-          <nav role="tablist" aria-label="Seções" className="mx-auto flex w-full max-w-5xl gap-1 px-4">
+          <nav role="tablist" aria-label="Seções" className={cn("mx-auto flex w-full gap-1 px-4", wide ? "max-w-[1700px]" : "max-w-5xl")}>
             {TABS.map((t, i) => (
               <button
                 key={t.id} type="button" role="tab" id={`tab-${t.id}`} aria-selected={tab === t.id}
                 aria-controls={`panel-${t.id}`} tabIndex={tab === t.id ? 0 : -1}
                 ref={(el) => { tabRefs.current[t.id] = el; }}
-                onClick={() => setTab(t.id)} onKeyDown={(e) => onTabKey(e, i)}
+                onClick={() => void setTab(t.id)} onKeyDown={(e) => onTabKey(e, i)}
                 className={cn(
                   "rounded-t-lg border border-b-0 px-4 py-2 text-sm font-semibold transition-colors",
                   tab === t.id
@@ -111,12 +134,14 @@ function Shell() {
         )}
 
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-5xl px-4 py-4">
+          <div className={cn("mx-auto px-4 py-4", wide ? "max-w-[1700px]" : "max-w-5xl")}>
             {phase === "loading" && <p className="mt-10 text-center text-sm text-white/60" role="status">Carregando…</p>}
             {phase === "fatal" && <FatalScreen error={fatal} />}
             {phase === "ready" && (
               <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
                 {tab === "converter" && <Converter />}
+                {tab === "pdf" && <PdfTools />}
+                {tab === "edit" && <PdfEditor />}
                 {tab === "watch" && <Watch />}
                 {tab === "settings" && <SettingsScreen />}
               </div>
@@ -127,6 +152,7 @@ function Shell() {
 
       <Toasts />
       <DropOverlay />
+      <ConfirmDialog />
     </main>
   );
 }

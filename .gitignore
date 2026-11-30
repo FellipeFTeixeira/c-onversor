@@ -19,3 +19,4 @@ node_modules/
 .claude/settings.local.json
 # local agent-team handoff (contains machine-specific paths)
 docs/handoff.md
+.claude/worktrees/

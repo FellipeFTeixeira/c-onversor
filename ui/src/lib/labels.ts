@@ -25,6 +25,7 @@ export const KIND_LABELS: Record<FileKind, string> = {
   spreadsheet: "Planilha",
   data: "Dados",
   text: "Texto",
+  pdf: "PDF",
   unknown: "Desconhecido",
 };
 
@@ -48,6 +49,8 @@ export const ERROR_LABELS: Record<ErrorCode, string> = {
   io_error: "Erro ao ler ou gravar o arquivo.",
   busy: "O programa está ocupado. Tente novamente.",
   internal: "Erro interno inesperado.",
+  pdf_password_required: "O PDF está protegido por senha; abra-o sem senha e tente de novo.",
+  ocr_unavailable: "O reconhecimento de texto (OCR) do Windows não está disponível para este idioma.",
 };
 
 export function errorText(e: IpcError | undefined | null): string {
@@ -65,6 +68,11 @@ export const WARNING_LABELS: Record<string, string> = {
   encoding_fallback: "Codificação não era UTF-8; foi lida como Windows-1252.",
   multi_document: "O arquivo tinha vários documentos; o resultado é uma lista.",
   lossy_encoding: "Alguns caracteres não existem na codificação escolhida e viraram \"?\".",
+  pdf_text_replaced: "Alguns caracteres não existem na fonte do PDF e foram trocados por \"?\".",
+  pdf_structure_lost: "Marcadores, formulários ou links do original não puderam ser mantidos.",
+  ocr_nothing_to_do: "Nenhuma página precisava de reconhecimento de texto.",
+  ocr_skewed: "Algumas páginas estão inclinadas; o texto reconhecido pode ter erros.",
+  pdf_repaired: "O PDF estava danificado e foi reparado automaticamente.",
 };
 
 export function warningText(id: string): string {
