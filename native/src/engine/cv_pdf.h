@@ -13,6 +13,10 @@
 
 #include "engine.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* ------------------------------------------------------------------ info */
 typedef struct {
     double width, height;   /* displayed size in points (after /Rotate, visible box) */
@@ -90,5 +94,9 @@ void cv_pdf_outputs_free(cv_pdf_outputs *o);
  * *skipped = 1 when the conflict policy is "skip" and the output exists (nothing written). */
 cv_code cv_pdf_run(const cv_pdf_op *op, const cv_outspec *out, const cv_pdf_services *svc, cv_ctx *ctx,
                    cv_pdf_outputs *outputs, int *skipped, cv_error *err);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
