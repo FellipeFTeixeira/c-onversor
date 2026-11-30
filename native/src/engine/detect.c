@@ -84,13 +84,19 @@ int cv_detect_buffer(const uint8_t *h, size_t n, const char *ext, const char **f
         if (!strcmp(ext, "doc") || !strcmp(ext, "xls") || !strcmp(ext, "ppt")) *format = lit_ext(ext);
     }
     if (!*format && n >= 5 && !memcmp(h, "{\\rtf", 5)) *format = "rtf";
+    if (!*format && n >= 5) {
+        /* PDF: "%PDF-" anywhere in the first 1024 bytes (docs/pdf-tools.md section 3) */
+        size_t lim = n < 1024 ? n : 1024, i;
+        for (i = 0; i + 5 <= lim; i++) if (h[i] == '%' && !memcmp(h + i, "%PDF-", 5)) { *format = "pdf"; break; }
+    }
 
     if (*format) {
         const char *f = *format;
         if (!strcmp(f, "png") || !strcmp(f, "jpg") || !strcmp(f, "gif") || !strcmp(f, "bmp") || !strcmp(f, "tiff") ||
             !strcmp(f, "webp") || !strcmp(f, "ico") || !strcmp(f, "heic") || !strcmp(f, "avif")) {
             *kind = "image"; *targets = M_IMG;
-        } else if (!strcmp(f, "xlsx")) { *kind = "spreadsheet"; *targets = CV_TBIT(CV_T_PDF) | CV_TBIT(CV_T_CSV) | CV_TBIT(CV_T_JSON); }
+        } else if (!strcmp(f, "pdf")) { *kind = "pdf"; *targets = 0; }
+        else if (!strcmp(f, "xlsx")) { *kind = "spreadsheet"; *targets = CV_TBIT(CV_T_PDF) | CV_TBIT(CV_T_CSV) | CV_TBIT(CV_T_JSON); }
         else { *kind = "document"; *targets = CV_TBIT(CV_T_PDF); }
         return 1;
     }
@@ -112,7 +118,7 @@ int cv_detect_buffer(const uint8_t *h, size_t n, const char *ext, const char **f
 void cv_fileinfo_free(cv_fileinfo *f) { free(f->path); free(f->name); memset(f, 0, sizeof *f); }
 
 cv_code cv_inspect_one(const char *path, cv_fileinfo *out, cv_error *err) {
-    wchar_t *w = cv_wpath(path); HANDLE h; LARGE_INTEGER sz; uint8_t head[512]; DWORD got = 0;
+    wchar_t *w = cv_wpath(path); HANDLE h; LARGE_INTEGER sz; uint8_t head[1024]; DWORD got = 0;
     const char *fmt, *kind; unsigned targets; char ext[16];
     memset(out, 0, sizeof *out);
     if (!w) return cv_fail(err, CV_E_INVALID_REQUEST, "invalid path");
@@ -162,14 +168,19 @@ static void add_file(cv_inspect_result *r, cv_fileinfo *fi) {
     r->files[r->nfiles++] = *fi;
 }
 
-static void one_path(cv_inspect_result *r, const char *path) {
+static void one_path(cv_inspect_result *r, const char *path, int pdf_only) {
     cv_fileinfo fi; cv_error e;
     cv_error_clear(&e);
-    if (cv_inspect_one(path, &fi, &e) == CV_OK) add_file(r, &fi);
+    if (cv_inspect_one(path, &fi, &e) == CV_OK) {
+        int is_pdf = fi.format && !strcmp(fi.format, "pdf");
+        /* purpose "convert": a PDF has no targets and is skipped; purpose "pdf": only PDFs are accepted */
+        if (is_pdf != (pdf_only != 0)) { add_skip(r, fi.path, CV_E_UNSUPPORTED_FORMAT); cv_fileinfo_free(&fi); }
+        else add_file(r, &fi);
+    }
     else { char *n = cv_norm_path(path); add_skip(r, n ? n : path, e.code); free(n); }
 }
 
-static void walk(cv_inspect_result *r, const char *dir, int recursive, int depth, volatile LONG *cancel, int *limit_hit) {
+static void walk(cv_inspect_result *r, const char *dir, int recursive, int pdf_only, int depth, volatile LONG *cancel, int *limit_hit) {
     char *pat = NULL; wchar_t *wpat, *wdir; WIN32_FIND_DATAW fd; HANDLE h; size_t dl = strlen(dir);
     if (depth > CV_MAX_DEPTH || (cancel && *cancel)) return;
     pat = (char *)malloc(dl + 3);
@@ -194,11 +205,11 @@ static void walk(cv_inspect_result *r, const char *dir, int recursive, int depth
         _snprintf(full, fl, "%s\\%s", dir, name); full[fl - 1] = 0;
         free(name);
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            if (recursive) walk(r, full, recursive, depth + 1, cancel, limit_hit);
+            if (recursive) walk(r, full, recursive, pdf_only, depth + 1, cancel, limit_hit);
         } else {
             if (r->nfiles + r->nskipped >= CV_MAX_FILES) {
                 if (!*limit_hit) { add_skip(r, full, CV_E_LIMIT_EXCEEDED); *limit_hit = 1; }
-            } else one_path(r, full);
+            } else one_path(r, full, pdf_only);
         }
         free(full);
         if (cancel && *cancel) break;
@@ -214,7 +225,8 @@ void cv_inspect_result_free(cv_inspect_result *r) {
     memset(r, 0, sizeof *r);
 }
 
-void cv_inspect_paths(const char *const *paths, size_t n, int recursive, volatile LONG *cancel, cv_inspect_result *out) {
+void cv_inspect_paths_purpose(const char *const *paths, size_t n, int recursive, int pdf_only, volatile LONG *cancel,
+                              cv_inspect_result *out) {
     size_t i; int limit_hit = 0;
     memset(out, 0, sizeof *out);
     for (i = 0; i < n; i++) {
@@ -224,10 +236,14 @@ void cv_inspect_paths(const char *const *paths, size_t n, int recursive, volatil
         a = w ? GetFileAttributesW(w) : INVALID_FILE_ATTRIBUTES;
         free(w);
         if (a == INVALID_FILE_ATTRIBUTES) add_skip(out, np, cv_code_from_win32(GetLastError()) == CV_E_IO_ERROR ? CV_E_NOT_FOUND : cv_code_from_win32(GetLastError()));
-        else if (a & FILE_ATTRIBUTE_DIRECTORY) walk(out, np, recursive, 0, cancel, &limit_hit);
+        else if (a & FILE_ATTRIBUTE_DIRECTORY) walk(out, np, recursive, pdf_only, 0, cancel, &limit_hit);
         else if (out->nfiles + out->nskipped >= CV_MAX_FILES) { if (!limit_hit) { add_skip(out, np, CV_E_LIMIT_EXCEEDED); limit_hit = 1; } }
-        else one_path(out, np);
+        else one_path(out, np, pdf_only);
         free(np);
         if (cancel && *cancel) break;
     }
+}
+
+void cv_inspect_paths(const char *const *paths, size_t n, int recursive, volatile LONG *cancel, cv_inspect_result *out) {
+    cv_inspect_paths_purpose(paths, n, recursive, 0, cancel, out);
 }

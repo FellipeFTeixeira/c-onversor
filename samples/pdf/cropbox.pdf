@@ -1,0 +1,37 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R] /Count 1  >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<<  /Length 206 >>
+stream
+0 0.5 0 RG 3 w 50 50 350 550 re S
+0 0 1 rg 50 564 36 36 re f
+BT /F1 20 Tf 70 540 Td (CropBox 50 50 400 600) Tj ET
+BT /F1 12 Tf 70 500 Td (Origem nao nula) Tj ET
+0.8 g 0 0 595 20 re f 0.8 g 0 822 595 20 re f
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R /CropBox [50 50 400 600] >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000122 00000 n 
+0000000219 00000 n 
+0000000477 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R  >>
+startxref
+628
+%%EOF
